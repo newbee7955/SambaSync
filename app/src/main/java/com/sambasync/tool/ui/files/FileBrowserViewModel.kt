@@ -165,6 +165,49 @@ class FileBrowserViewModel @Inject constructor(
             }
         }
     }
+
+    /**
+     * 重命名文件或文件夹
+     * @param userId 用户ID
+     * @param file 要重命名的文件
+     * @param newName 新名称
+     * @param currentPath 当前目录路径（用于刷新）
+     */
+    fun renameFile(userId: String, file: SmbFileInfo, newName: String, currentPath: String) {
+        viewModelScope.launch {
+            try {
+                // 构建新路径
+                val parentPath = file.filePath.substringBeforeLast('/', "")
+                val newPath = if (parentPath.isNotEmpty()) {
+                    "$parentPath/$newName"
+                } else {
+                    // 处理根目录下的文件
+                    val pathParts = file.filePath.split("/")
+                    if (pathParts.size >= 4) {
+                        // smb://server/share/filename -> smb://server/share/newname
+                        val baseUrl = pathParts.take(4).dropLast(1).joinToString("/")
+                        "$baseUrl/$newName"
+                    } else {
+                        file.filePath
+                    }
+                }
+
+                Log.d(TAG, "重命名: ${file.filePath} -> $newPath")
+
+                val result = fileRepository.renameFile(userId, file.filePath, newPath)
+                if (result.isSuccess) {
+                    _uiState.value = UiState.Success("重命名成功: ${file.fileName} -> $newName")
+                    // 刷新文件列表
+                    loadFiles(userId, currentPath)
+                } else {
+                    _uiState.value = UiState.Error("重命名失败: ${result.exceptionOrNull()?.message}")
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "重命名失败: ${e.message}", e)
+                _uiState.value = UiState.Error("重命名失败: ${e.message}")
+            }
+        }
+    }
     
     /**
      * 上传文件

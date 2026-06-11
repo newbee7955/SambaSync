@@ -39,6 +39,16 @@ class FileSnapshotRepository @Inject constructor(
     fun getSnapshotsByTaskId(taskId: String): Flow<List<FileSnapshot>> {
         return fileSnapshotDao.getSnapshotsByTaskId(taskId)
     }
+
+    /**
+     * 获取任务指定位置的快照
+     */
+    suspend fun getSnapshotsByTaskIdAndLocation(
+        taskId: String,
+        location: FileLocation
+    ): List<FileSnapshot> {
+        return fileSnapshotDao.getSnapshotsByTaskIdAndLocation(taskId, location)
+    }
     
     /**
      * 根据文件路径获取快照

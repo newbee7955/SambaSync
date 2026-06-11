@@ -25,6 +25,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- Exact alarms for user-configured scheduled sync times -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+
     <!-- Request battery optimization exemption -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
@@ -78,6 +81,15 @@
             android:screenOrientation="fullSensor"
             android:windowSoftInputMode="adjustResize"
             android:parentActivityName=".ui.MainActivity" />
+
+        <receiver
+            android:name=".core.sync.ScheduledSyncReceiver"
+            android:exported="false" />
+
+        <service
+            android:name=".core.sync.ScheduledSyncService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
 
         <!-- Disable default WorkManager initialization, use custom HiltWorkerFactory -->
         <provider

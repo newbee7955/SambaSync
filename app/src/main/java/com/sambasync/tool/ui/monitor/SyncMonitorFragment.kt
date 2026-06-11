@@ -53,10 +53,16 @@ class SyncMonitorFragment : Fragment() {
 
     private fun setupViews() {
         // 正在运行的任务列表
-        runningTasksAdapter = RunningTasksAdapter { taskId ->
-            viewModel.cancelTask(taskId)
-            Toast.makeText(requireContext(), "正在取消同步任务...", Toast.LENGTH_SHORT).show()
-        }
+        runningTasksAdapter = RunningTasksAdapter(
+            onCancelClick = { taskId ->
+                viewModel.cancelTask(taskId)
+                Toast.makeText(requireContext(), "正在取消同步任务...", Toast.LENGTH_SHORT).show()
+            },
+            onPauseClick = { taskId ->
+                viewModel.pauseTask(taskId)
+                Toast.makeText(requireContext(), "正在暂停同步任务...", Toast.LENGTH_SHORT).show()
+            }
+        )
         binding.rvRunningTasks.apply {
             layoutManager = LinearLayoutManager(requireContext())
             adapter = runningTasksAdapter

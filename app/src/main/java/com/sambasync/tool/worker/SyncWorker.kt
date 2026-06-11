@@ -95,6 +95,8 @@ class SyncWorker @AssistedInject constructor(
         var totalBytes = 0L
         var transferredBytes = 0L
         var scanSummary: String? = null
+        var waitingForConflictResolution = false
+        var conflictMessage: String? = null
 
         return try {
             // 获取任务配置
@@ -184,6 +186,8 @@ class SyncWorker @AssistedInject constructor(
                     
                     // 检查是否需要用户处理冲突
                     if (progress.needUserInput) {
+                        waitingForConflictResolution = true
+                        conflictMessage = progress.message
                         // 发送冲突通知
                         notificationHelper.showConflictNotificationIfNeeded(
                             task.taskName,
@@ -193,7 +197,7 @@ class SyncWorker @AssistedInject constructor(
                         // 更新任务状态为需要用户处理
                         syncTaskRepository.updateTaskSyncStatus(
                             taskId = taskId,
-                            status = SyncStatus.FAILED
+                            status = SyncStatus.WAITING_FOR_CONFLICT_RESOLUTION
                         )
                         return@collect
                     }
@@ -230,6 +234,31 @@ class SyncWorker @AssistedInject constructor(
                     successCount = progress.syncedFiles
                     failedCount = progress.filesProcessed - progress.syncedFiles
                 }
+
+            if (waitingForConflictResolution) {
+                val endTime = System.currentTimeMillis()
+                syncLog?.let {
+                    syncLogDao.update(
+                        it.copy(
+                            endTime = endTime,
+                            duration = endTime - startTime,
+                            status = SyncLogStatus.PARTIAL_SUCCESS,
+                            totalFiles = totalFilesCount,
+                            successFiles = successCount,
+                            failedFiles = failedCount,
+                            skippedFiles = 0,
+                            totalBytes = totalBytes,
+                            transferredBytes = transferredBytes,
+                            detailMessage = conflictMessage ?: scanSummary,
+                            errorMessage = conflictMessage
+                        )
+                    )
+                }
+                saveFileDetails()
+                return Result.failure(workDataOf(
+                    KEY_ERROR to (conflictMessage ?: "存在需要手动处理的冲突")
+                ))
+            }
             
             // 保存所有文件明细
             saveFileDetails()
@@ -300,11 +329,41 @@ class SyncWorker @AssistedInject constructor(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "同步异常: ${e.message}", e)
+
+            // 从文件明细计算实际统计数据
+            val actualSuccessCount = fileDetails.count { it.result == SyncFileResult.SUCCESS }
+            val actualFailedCount = fileDetails.count { it.result == SyncFileResult.FAILED }
+            val actualTransferredBytes = fileDetails.filter { it.result == SyncFileResult.SUCCESS }.sumOf { it.fileSize }
+
+            // 保存已处理的文件明细
+            saveFileDetails()
+
+            // 更新同步日志为失败状态
+            val endTime = System.currentTimeMillis()
+            syncLog?.let {
+                syncLogDao.update(
+                    it.copy(
+                        endTime = endTime,
+                        duration = endTime - startTime,
+                        status = SyncLogStatus.FAILED,
+                        totalFiles = actualSuccessCount + actualFailedCount,
+                        successFiles = actualSuccessCount,
+                        failedFiles = actualFailedCount,
+                        totalBytes = actualTransferredBytes,
+                        transferredBytes = actualTransferredBytes,
+                        errorMessage = e.message
+                    )
+                )
+            }
+
+            // 更新任务状态为失败
+            syncTaskRepository.updateTaskSyncStatus(taskId, SyncStatus.FAILED)
+
             // 显示失败通知（根据设置）
             syncLog?.let {
                 notificationHelper.showSyncErrorNotificationIfNeeded(it.taskName, e.message ?: "未知错误", notifyOnFailed)
             }
-            // 记录错误
+
             Result.failure(workDataOf(
                 KEY_ERROR to (e.message ?: "未知错误")
             ))

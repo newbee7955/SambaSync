@@ -48,9 +48,6 @@ class UploadWorker @AssistedInject constructor(
         const val KEY_MESSAGE = "message"
         const val KEY_ERROR = "error"
         const val WORK_NAME_PREFIX = "upload_task_"
-        
-        // 通知ID
-        private const val NOTIFICATION_ID_UPLOAD = 2000
     }
 
     override suspend fun doWork(): Result {
@@ -141,22 +138,29 @@ class UploadWorker @AssistedInject constructor(
 
         } catch (e: CancellationException) {
             Log.i(TAG, "上传任务被取消: $taskId")
-            // 保持暂停状态，不修改为取消
+            // 检查数据库状态决定如何处理
+            val currentTask = uploadTaskRepository.getTaskById(taskId)
+            if (currentTask != null && currentTask.status == UploadStatus.UPLOADING) {
+                // 只有在仍然处于上传状态时才更新为暂停（说明是被外部取消的）
+                uploadTaskRepository.updateTaskStatus(taskId, UploadStatus.PAUSED)
+            }
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "上传异常: ${e.message}", e)
-            
+
             // 获取任务信息
             val uploadTask = uploadTaskRepository.getTaskById(taskId)
             if (uploadTask != null) {
                 // 检查是否可以重试
                 if (uploadTask.retryCount < uploadTask.maxRetries) {
-                    uploadTaskRepository.incrementRetryCount(taskId)
+                    val newRetryCount = uploadTask.retryCount + 1
+                    // 先更新状态信息，再递增计数（避免显示错误）
                     uploadTaskRepository.updateTaskStatus(
                         taskId,
                         UploadStatus.PENDING,
-                        "上传失败，准备重试 (${uploadTask.retryCount + 1}/${uploadTask.maxRetries})"
+                        "上传失败，准备重试 ($newRetryCount/${uploadTask.maxRetries})"
                     )
+                    uploadTaskRepository.incrementRetryCount(taskId)
                     // 返回重试
                     Result.retry()
                 } else {
@@ -192,12 +196,12 @@ class UploadWorker @AssistedInject constructor(
         // Android 14+ 需要指定前台服务类型
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ForegroundInfo(
-                NOTIFICATION_ID_UPLOAD,
+                NotificationHelper.NOTIFICATION_ID_UPLOAD,
                 notification,
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
             )
         } else {
-            ForegroundInfo(NOTIFICATION_ID_UPLOAD, notification)
+            ForegroundInfo(NotificationHelper.NOTIFICATION_ID_UPLOAD, notification)
         }
     }
 }

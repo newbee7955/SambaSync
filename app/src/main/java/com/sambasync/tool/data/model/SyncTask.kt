@@ -105,7 +105,8 @@ enum class SyncStatus {
     SUCCESS,          // 成功
     FAILED,           // 失败
     PARTIAL_SUCCESS,  // 部分成功
-    CANCELLED         // 已取消
+    CANCELLED,        // 已取消
+    WAITING_FOR_CONFLICT_RESOLUTION // 等待手动冲突处理
 }
 
 /**

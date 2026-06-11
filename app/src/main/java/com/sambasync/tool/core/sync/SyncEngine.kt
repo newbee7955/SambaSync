@@ -1,10 +1,12 @@
 package com.sambasync.tool.core.sync
 
 import android.util.Log
+import com.google.gson.Gson
 import com.sambasync.tool.core.samba.FileTransferService
 import com.sambasync.tool.core.samba.SambaConnectionPool
 import com.sambasync.tool.core.security.EncryptionService
 import com.sambasync.tool.data.model.*
+import com.sambasync.tool.data.repository.FileSnapshotRepository
 import com.sambasync.tool.data.repository.SambaUserRepository
 import jcifs.CIFSContext
 import jcifs.smb.SmbFile
@@ -28,12 +30,19 @@ class SyncEngine @Inject constructor(
     private val fileComparator: FileComparator,
     private val conflictResolver: ConflictResolver,
     private val userRepository: SambaUserRepository,
+    private val fileSnapshotRepository: FileSnapshotRepository,
     private val encryptionService: EncryptionService
 ) {
-    
+    private val gson = Gson()
+
     companion object {
         private const val TAG = "SyncEngine"
     }
+
+    private data class SnapshotEvidence(
+        val localPaths: Set<String>,
+        val remotePaths: Set<String>
+    )
     
     /**
      * 执行同步任务
@@ -110,7 +119,15 @@ class SyncEngine @Inject constructor(
             }
             
             var remoteFiles = scanRemoteFiles(context, remoteFullPath)
-            
+
+            // 应用文件过滤规则
+            val filterRules = parseFileFilterRules(task.fileFilterRules)
+            if (filterRules != null) {
+                Log.d(TAG, "应用文件过滤规则...")
+                localFiles = filterLocalFiles(localFiles, filterRules)
+                remoteFiles = filterRemoteFiles(remoteFiles, filterRules)
+            }
+
             // 增量同步：过滤掉上次同步后未修改的文件
             if (task.incrementalSyncEnabled && task.lastSyncTime != null) {
                 val lastSyncTime = task.lastSyncTime
@@ -148,6 +165,7 @@ class SyncEngine @Inject constructor(
             Log.d(TAG, "开始对比文件差异...")
             val compareResults = fileComparator.compareDirectories(localFiles, remoteFiles)
             val conflicts = fileComparator.findConflicts(compareResults)
+            val snapshotEvidence = loadSnapshotEvidence(task)
             
             // 输出详细对比结果
             val diffSummary = fileComparator.generateDiffSummary(compareResults)
@@ -212,31 +230,31 @@ class SyncEngine @Inject constructor(
             when (task.syncDirection) {
                 SyncDirection.LOCAL_TO_REMOTE -> {
                     Log.d(TAG, "执行本地到远程同步...")
-                    syncLocalToRemote(task, context, compareResults, localFiles.size, conflictResolutions, user)
+                    syncLocalToRemote(task, context, compareResults, localFiles.size, conflictResolutions, user, snapshotEvidence)
                         .collect { emit(it) }
                     
                     // 同步删除操作：删除远程存在但本地不存在的文件
                     if (task.deleteSyncEnabled) {
                         Log.d(TAG, "执行删除同步（远程端）...")
-                        syncDeleteRemote(task, context, compareResults, user)
+                        syncDeleteRemote(task, context, compareResults, user, snapshotEvidence)
                             .collect { emit(it) }
                     }
                 }
                 SyncDirection.REMOTE_TO_LOCAL -> {
                     Log.d(TAG, "执行远程到本地同步...")
-                    syncRemoteToLocal(task, context, compareResults, remoteFiles.size, conflictResolutions)
+                    syncRemoteToLocal(task, context, compareResults, remoteFiles.size, conflictResolutions, snapshotEvidence)
                         .collect { emit(it) }
                     
                     // 同步删除操作：删除本地存在但远程不存在的文件
                     if (task.deleteSyncEnabled) {
                         Log.d(TAG, "执行删除同步（本地端）...")
-                        syncDeleteLocal(task, context, compareResults)
+                        syncDeleteLocal(task, context, compareResults, snapshotEvidence)
                             .collect { emit(it) }
                     }
                 }
                 SyncDirection.BIDIRECTIONAL -> {
                     Log.d(TAG, "执行双向同步...")
-                    syncBidirectional(task, context, compareResults, localFiles.size + remoteFiles.size, conflictResolutions, user)
+                    syncBidirectional(task, context, compareResults, localFiles.size + remoteFiles.size, conflictResolutions, user, snapshotEvidence)
                         .collect { emit(it) }
                 }
             }
@@ -424,7 +442,8 @@ class SyncEngine @Inject constructor(
         compareResults: List<FileComparator.CompareResult>,
         totalFiles: Int,
         conflictResolutions: Map<String, ConflictResolver.ResolutionResult>,
-        user: SambaUser
+        user: SambaUser,
+        snapshotEvidence: SnapshotEvidence
     ): Flow<SyncProgress> = flow {
         val filesToUpload = mutableListOf<LocalFileInfo>()
         val keepBothFiles = mutableListOf<Pair<LocalFileInfo, String>>() // 原文件 + 重命名
@@ -433,13 +452,16 @@ class SyncEngine @Inject constructor(
         for (result in compareResults) {
             when (result) {
                 is FileComparator.CompareResult.LocalOnly -> {
-                    // 本地有但远程没有的文件
-                    // 如果启用删除同步，这些文件在远程已被删除，不应该重新上传
-                    // 如果未启用删除同步，则上传这些新文件
-                    if (!task.deleteSyncEnabled) {
+                    val action = classifyOneSidedFile(
+                        task = task,
+                        location = OneSidedFileLocation.LOCAL_ONLY,
+                        relativePath = result.localFile.relativePath,
+                        snapshotEvidence = snapshotEvidence
+                    )
+                    if (action == SyncFileAction.UPLOAD) {
                         filesToUpload.add(result.localFile)
                     } else {
-                        Log.d(TAG, "删除同步已启用，跳过上传本地独有文件: ${result.localFile.relativePath}")
+                        Log.d(TAG, "跳过本地独有文件: ${result.localFile.relativePath}, action=$action")
                     }
                 }
                 is FileComparator.CompareResult.Both -> {
@@ -616,7 +638,8 @@ class SyncEngine @Inject constructor(
         context: CIFSContext,
         compareResults: List<FileComparator.CompareResult>,
         totalFiles: Int,
-        conflictResolutions: Map<String, ConflictResolver.ResolutionResult>
+        conflictResolutions: Map<String, ConflictResolver.ResolutionResult>,
+        snapshotEvidence: SnapshotEvidence
     ): Flow<SyncProgress> = flow {
         val filesToDownload = mutableListOf<SmbFileInfo>()
         val keepBothFiles = mutableListOf<Pair<SmbFileInfo, String>>() // 原文件 + 重命名
@@ -625,13 +648,16 @@ class SyncEngine @Inject constructor(
         for (result in compareResults) {
             when (result) {
                 is FileComparator.CompareResult.RemoteOnly -> {
-                    // 远程有但本地没有的文件
-                    // 如果启用删除同步，这些文件在本地已被删除，不应该重新下载
-                    // 如果未启用删除同步，则下载这些新文件
-                    if (!task.deleteSyncEnabled) {
+                    val action = classifyOneSidedFile(
+                        task = task,
+                        location = OneSidedFileLocation.REMOTE_ONLY,
+                        relativePath = result.remoteFile.relativePath,
+                        snapshotEvidence = snapshotEvidence
+                    )
+                    if (action == SyncFileAction.DOWNLOAD) {
                         filesToDownload.add(result.remoteFile)
                     } else {
-                        Log.d(TAG, "删除同步已启用，跳过下载远程独有文件: ${result.remoteFile.relativePath}")
+                        Log.d(TAG, "跳过远程独有文件: ${result.remoteFile.relativePath}, action=$action")
                     }
                 }
                 is FileComparator.CompareResult.Both -> {
@@ -796,27 +822,28 @@ class SyncEngine @Inject constructor(
         compareResults: List<FileComparator.CompareResult>,
         totalFiles: Int,
         conflictResolutions: Map<String, ConflictResolver.ResolutionResult>,
-        user: SambaUser
+        user: SambaUser,
+        snapshotEvidence: SnapshotEvidence
     ): Flow<SyncProgress> = flow {
         // 双向同步时，先处理冲突和两边都有的文件
         // LocalOnly 和 RemoteOnly 根据删除同步设置处理
         
         // 先上传（只处理 Both 冲突和 LocalOnly 新文件）
-        syncLocalToRemote(task, context, compareResults, totalFiles, conflictResolutions, user)
+        syncLocalToRemote(task, context, compareResults, totalFiles, conflictResolutions, user, snapshotEvidence)
             .collect { emit(it) }
         
         // 再下载（只处理 Both 冲突和 RemoteOnly 新文件）
-        syncRemoteToLocal(task, context, compareResults, totalFiles, conflictResolutions)
+        syncRemoteToLocal(task, context, compareResults, totalFiles, conflictResolutions, snapshotEvidence)
             .collect { emit(it) }
         
         // 双向同步的删除处理
         if (task.deleteSyncEnabled) {
             // 删除远程存在但本地不存在的文件（本地已删除）
-            syncDeleteRemote(task, context, compareResults, user)
+            syncDeleteRemote(task, context, compareResults, user, snapshotEvidence)
                 .collect { emit(it) }
             
             // 删除本地存在但远程不存在的文件（远程已删除）
-            syncDeleteLocal(task, context, compareResults)
+            syncDeleteLocal(task, context, compareResults, snapshotEvidence)
                 .collect { emit(it) }
         }
     }
@@ -828,11 +855,20 @@ class SyncEngine @Inject constructor(
         task: SyncTask,
         context: CIFSContext,
         compareResults: List<FileComparator.CompareResult>,
-        user: SambaUser
+        user: SambaUser,
+        snapshotEvidence: SnapshotEvidence
     ): Flow<SyncProgress> = flow {
         // 找出仅远程存在的文件（本地已删除）
         val filesToDelete = compareResults
             .filterIsInstance<FileComparator.CompareResult.RemoteOnly>()
+            .filter {
+                classifyOneSidedFile(
+                    task = task,
+                    location = OneSidedFileLocation.REMOTE_ONLY,
+                    relativePath = it.remoteFile.relativePath,
+                    snapshotEvidence = snapshotEvidence
+                ) == SyncFileAction.DELETE_REMOTE
+            }
             .map { it.remoteFile }
         
         if (filesToDelete.isEmpty()) {
@@ -871,11 +907,20 @@ class SyncEngine @Inject constructor(
     private fun syncDeleteLocal(
         task: SyncTask,
         context: CIFSContext,
-        compareResults: List<FileComparator.CompareResult>
+        compareResults: List<FileComparator.CompareResult>,
+        snapshotEvidence: SnapshotEvidence
     ): Flow<SyncProgress> = flow {
         // 找出仅本地存在的文件（远程已删除）
         val filesToDelete = compareResults
             .filterIsInstance<FileComparator.CompareResult.LocalOnly>()
+            .filter {
+                classifyOneSidedFile(
+                    task = task,
+                    location = OneSidedFileLocation.LOCAL_ONLY,
+                    relativePath = it.localFile.relativePath,
+                    snapshotEvidence = snapshotEvidence
+                ) == SyncFileAction.DELETE_LOCAL
+            }
             .map { it.localFile }
         
         if (filesToDelete.isEmpty()) {
@@ -1017,6 +1062,51 @@ class SyncEngine @Inject constructor(
             Log.e(TAG, "创建本地目录失败: ${e.message}", e)
         }
     }
+
+    private suspend fun loadSnapshotEvidence(task: SyncTask): SnapshotEvidence = withContext(Dispatchers.IO) {
+        try {
+            val localSnapshots = fileSnapshotRepository.getSnapshotsByTaskIdAndLocation(
+                task.taskId,
+                FileLocation.LOCAL
+            )
+            val remoteSnapshots = fileSnapshotRepository.getSnapshotsByTaskIdAndLocation(
+                task.taskId,
+                FileLocation.REMOTE
+            )
+
+            SnapshotEvidence(
+                localPaths = localSnapshots.map { normalizeSnapshotPath(it.filePath) }.toSet(),
+                remotePaths = remoteSnapshots.map { normalizeSnapshotPath(it.filePath) }.toSet()
+            ).also {
+                Log.d(TAG, "加载快照证据: local=${it.localPaths.size}, remote=${it.remotePaths.size}")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "加载快照证据失败，将按无快照处理: ${e.message}", e)
+            SnapshotEvidence(emptySet(), emptySet())
+        }
+    }
+
+    private fun classifyOneSidedFile(
+        task: SyncTask,
+        location: OneSidedFileLocation,
+        relativePath: String,
+        snapshotEvidence: SnapshotEvidence
+    ): SyncFileAction {
+        val normalizedPath = normalizeSnapshotPath(relativePath)
+        return SyncDecisionClassifier.classify(
+            SyncDecisionInput(
+                direction = task.syncDirection,
+                location = location,
+                deleteSyncEnabled = task.deleteSyncEnabled,
+                previousLocalExists = normalizedPath in snapshotEvidence.localPaths,
+                previousRemoteExists = normalizedPath in snapshotEvidence.remotePaths
+            )
+        )
+    }
+
+    private fun normalizeSnapshotPath(path: String): String {
+        return path.replace('\\', '/').trim().trimStart('/').trimEnd('/')
+    }
     
     /**
      * 处理SMB路径
@@ -1041,5 +1131,109 @@ class SyncEngine @Inject constructor(
         Log.d(TAG, "处理后路径: $cleanPath")
         return cleanPath
     }
-}
 
+    /**
+     * 解析文件过滤规则
+     */
+    private fun parseFileFilterRules(rulesJson: String?): FileFilterRules? {
+        return try {
+            if (rulesJson.isNullOrEmpty()) null
+            else gson.fromJson(rulesJson, FileFilterRules::class.java)
+        } catch (e: Exception) {
+            Log.e(TAG, "解析文件过滤规则失败: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * 过滤本地文件列表
+     */
+    private fun filterLocalFiles(
+        files: List<LocalFileInfo>,
+        rules: FileFilterRules?
+    ): List<LocalFileInfo> {
+        if (rules == null) return files
+
+        return files.filter { file ->
+            shouldIncludeFile(file.fileName, file.fileSize, file.lastModified, rules)
+        }.also { filtered ->
+            Log.d(TAG, "本地文件过滤: ${files.size} -> ${filtered.size}")
+        }
+    }
+
+    /**
+     * 过滤远程文件列表
+     */
+    private fun filterRemoteFiles(
+        files: List<SmbFileInfo>,
+        rules: FileFilterRules?
+    ): List<SmbFileInfo> {
+        if (rules == null) return files
+
+        return files.filter { file ->
+            shouldIncludeFile(file.fileName, file.fileSize, file.lastModified, rules)
+        }.also { filtered ->
+            Log.d(TAG, "远程文件过滤: ${files.size} -> ${filtered.size}")
+        }
+    }
+
+    /**
+     * 判断文件是否应该被包含
+     */
+    private fun shouldIncludeFile(
+        fileName: String,
+        fileSize: Long,
+        lastModified: Long,
+        rules: FileFilterRules
+    ): Boolean {
+        // 获取扩展名（不包含点）
+        val extension = fileName.substringAfterLast('.', "").lowercase()
+
+        // 白名单检查：如果有白名单，文件必须匹配
+        if (!rules.includeExtensions.isNullOrEmpty()) {
+            val normalizedExtensions = rules.includeExtensions.map {
+                it.lowercase().removePrefix(".")
+            }
+            if (extension !in normalizedExtensions) {
+                Log.d(TAG, "文件 $fileName 扩展名不在白名单中: $extension")
+                return false
+            }
+        }
+
+        // 黑名单检查
+        if (!rules.excludeExtensions.isNullOrEmpty()) {
+            val normalizedExtensions = rules.excludeExtensions.map {
+                it.lowercase().removePrefix(".")
+            }
+            if (extension in normalizedExtensions) {
+                Log.d(TAG, "文件 $fileName 扩展名在黑名单中: $extension")
+                return false
+            }
+        }
+
+        // 文件大小检查
+        rules.minFileSize?.let { minSize ->
+            if (fileSize < minSize) {
+                Log.d(TAG, "文件 $fileName 大小小于最小值: $fileSize < $minSize")
+                return false
+            }
+        }
+
+        rules.maxFileSize?.let { maxSize ->
+            if (fileSize > maxSize) {
+                Log.d(TAG, "文件 $fileName 大小大于最大值: $fileSize > $maxSize")
+                return false
+            }
+        }
+
+        // 修改时间检查
+        rules.modifiedAfter?.let { afterTime ->
+            if (lastModified < afterTime) {
+                Log.d(TAG, "文件 $fileName 修改时间早于指定时间: $lastModified < $afterTime")
+                return false
+            }
+        }
+
+        return true
+    }
+}

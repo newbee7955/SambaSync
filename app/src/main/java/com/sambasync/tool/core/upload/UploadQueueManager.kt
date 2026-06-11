@@ -77,7 +77,12 @@ class UploadQueueManager @Inject constructor(
             .addTag("${WORK_TAG_UPLOAD}_$taskId")
             .build()
 
-        workManager.enqueue(workRequest)
+        // 使用 enqueueUniqueWork 确保可以通过 cancelUniqueWork 正确取消
+        workManager.enqueueUniqueWork(
+            getUniqueWorkName(taskId),
+            ExistingWorkPolicy.KEEP,
+            workRequest
+        )
 
         Log.i(TAG, "已添加上传任务: ${uploadTask.fileName}, 任务ID: $taskId")
         return taskId
@@ -117,12 +122,12 @@ class UploadQueueManager @Inject constructor(
                 return
             }
 
-            // 取消WorkManager任务
-            workManager.cancelUniqueWork(getUniqueWorkName(taskId))
-            
-            // 更新状态为暂停
+            // 先更新状态为暂停，这样 Worker 收到取消信号时能正确判断
             uploadTaskRepository.updateTaskStatus(taskId, UploadStatus.PAUSED)
-            
+
+            // 再取消WorkManager任务
+            workManager.cancelUniqueWork(getUniqueWorkName(taskId))
+
             Log.i(TAG, "已暂停上传: ${task.fileName}")
         } catch (e: Exception) {
             Log.e(TAG, "暂停上传失败: $taskId", e)
@@ -164,7 +169,12 @@ class UploadQueueManager @Inject constructor(
                 .addTag("${WORK_TAG_UPLOAD}_$taskId")
                 .build()
 
-            workManager.enqueue(workRequest)
+            // 使用 enqueueUniqueWork 确保可以通过 cancelUniqueWork 正确取消
+            workManager.enqueueUniqueWork(
+                getUniqueWorkName(taskId),
+                ExistingWorkPolicy.REPLACE,
+                workRequest
+            )
 
             Log.i(TAG, "已恢复上传: ${task.fileName}, 从 ${task.transferredBytes} 字节续传")
         } catch (e: Exception) {
@@ -233,7 +243,12 @@ class UploadQueueManager @Inject constructor(
                 .addTag("${WORK_TAG_UPLOAD}_$taskId")
                 .build()
 
-            workManager.enqueue(workRequest)
+            // 使用 enqueueUniqueWork 确保可以通过 cancelUniqueWork 正确取消
+            workManager.enqueueUniqueWork(
+                getUniqueWorkName(taskId),
+                ExistingWorkPolicy.REPLACE,
+                workRequest
+            )
 
             Log.i(TAG, "已重试上传: ${task.fileName}")
         } catch (e: Exception) {

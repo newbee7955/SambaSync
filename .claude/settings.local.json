@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__plugin_mempalace_mempalace__mempalace_kg_add",
+      "mcp__plugin_mempalace_mempalace__mempalace_add_drawer",
+      "Bash(java *)",
+      "Bash(./gradlew *)",
+      "Skill(update-config)",
+      "mcp__plugin_mempalace_mempalace__mempalace_diary_write"
+    ]
+  }
+}

@@ -150,10 +150,65 @@ class SyncMonitorViewModel @Inject constructor(
             try {
                 val workName = "${SyncWorker.WORK_NAME_PREFIX}$taskId"
                 workManager.cancelUniqueWork(workName)
-                
+
                 // 立即更新本地状态为CANCELLED，提升UI响应速度
                 syncTaskRepository.updateTaskSyncStatus(taskId, SyncStatus.CANCELLED)
-                
+
+                // 重新加载任务以刷新UI
+                loadTasks()
+            } catch (e: Exception) {
+                // 忽略错误
+            }
+        }
+    }
+
+    /**
+     * 暂停同步任务
+     * 实际上是取消当前任务并标记为暂停状态
+     * @param taskId 任务ID
+     */
+    fun pauseTask(taskId: String) {
+        viewModelScope.launch {
+            try {
+                // 先更新状态为暂停
+                syncTaskRepository.updateTaskSyncStatus(taskId, SyncStatus.PENDING)
+
+                // 取消WorkManager任务
+                val workName = "${SyncWorker.WORK_NAME_PREFIX}$taskId"
+                workManager.cancelUniqueWork(workName)
+
+                // 重新加载任务以刷新UI
+                loadTasks()
+            } catch (e: Exception) {
+                // 忽略错误
+            }
+        }
+    }
+
+    /**
+     * 恢复同步任务
+     * 重新启动同步任务
+     * @param taskId 任务ID
+     */
+    fun resumeTask(taskId: String) {
+        viewModelScope.launch {
+            try {
+                val task = syncTaskRepository.getTaskById(taskId) ?: return@launch
+
+                // 更新状态为运行中
+                syncTaskRepository.updateTaskSyncStatus(taskId, SyncStatus.RUNNING)
+
+                // 创建新的同步任务
+                val workRequest = androidx.work.OneTimeWorkRequestBuilder<SyncWorker>()
+                    .setInputData(androidx.work.workDataOf(SyncWorker.KEY_TASK_ID to taskId))
+                    .build()
+
+                workManager.enqueueUniqueWork(
+                    "${SyncWorker.WORK_NAME_PREFIX}$taskId",
+                    androidx.work.ExistingWorkPolicy.REPLACE,
+                    workRequest
+                )
+
                 // 重新加载任务以刷新UI
                 loadTasks()
             } catch (e: Exception) {

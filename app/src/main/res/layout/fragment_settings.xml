@@ -11,22 +11,20 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- 标题 -->
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:paddingBottom="16dp"
             android:text="设置"
             android:textSize="24sp"
-            android:textStyle="bold"
-            android:paddingBottom="16dp" />
+            android:textStyle="bold" />
 
-        <!-- 同步规则默认值 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="16dp"
-            app:cardElevation="2dp"
-            app:cardCornerRadius="8dp">
+            app:cardCornerRadius="8dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -37,17 +35,16 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:paddingBottom="8dp"
                     android:text="同步规则默认值"
                     android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:paddingBottom="8dp" />
+                    android:textStyle="bold" />
 
-                <!-- 默认删除同步 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -63,12 +60,11 @@
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <!-- 默认增量同步 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -86,13 +82,12 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 网络配置 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="16dp"
-            app:cardElevation="2dp"
-            app:cardCornerRadius="8dp">
+            app:cardCornerRadius="8dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -103,24 +98,23 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:paddingBottom="8dp"
                     android:text="网络配置"
                     android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:paddingBottom="8dp" />
+                    android:textStyle="bold" />
 
-                <!-- 仅WiFi同步 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="仅在WiFi下同步"
+                        android:text="仅在 Wi-Fi 下同步"
                         android:textSize="16sp" />
 
                     <com.google.android.material.switchmaterial.SwitchMaterial
@@ -129,12 +123,11 @@
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <!-- 移动网络提醒 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -152,13 +145,12 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 通知配置 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="16dp"
-            app:cardElevation="2dp"
-            app:cardCornerRadius="8dp">
+            app:cardCornerRadius="8dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -169,17 +161,16 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:paddingBottom="8dp"
                     android:text="通知配置"
                     android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:paddingBottom="8dp" />
+                    android:textStyle="bold" />
 
-                <!-- 同步开始通知 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -195,12 +186,11 @@
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <!-- 同步完成通知 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -216,12 +206,11 @@
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <!-- 同步失败通知 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -237,12 +226,11 @@
                         android:layout_height="wrap_content" />
                 </LinearLayout>
 
-                <!-- 冲突通知 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -260,13 +248,12 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 后台执行配置 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="16dp"
-            app:cardElevation="2dp"
-            app:cardCornerRadius="8dp">
+            app:cardCornerRadius="8dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -277,69 +264,81 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:paddingBottom="8dp"
                     android:text="后台执行配置"
                     android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:paddingBottom="8dp" />
+                    android:textStyle="bold" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="定时同步需要应用在后台自动运行"
-                    android:textSize="14sp"
+                    android:paddingBottom="8dp"
+                    android:text="定时同步需要应用在后台自动运行，并需要系统允许精确闹钟。"
                     android:textColor="?android:textColorSecondary"
-                    android:paddingBottom="8dp" />
+                    android:textSize="14sp" />
 
-                <!-- 电池优化状态 -->
                 <TextView
                     android:id="@+id/tvBatteryOptimizationStatus"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="检查中..."
-                    android:textSize="14sp"
-                    android:padding="12dp"
+                    android:layout_marginVertical="8dp"
                     android:background="@drawable/bg_status_info"
-                    android:layout_marginVertical="8dp" />
+                    android:padding="12dp"
+                    android:text="检查中..."
+                    android:textSize="14sp" />
 
-                <!-- 打开设置按钮 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnBatterySettings"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="关闭电池优化"
                     android:layout_marginTop="8dp"
-                    style="@style/Widget.Material3.Button.OutlinedButton" />
+                    android:text="关闭电池优化" />
 
-                <!-- 使用建议 -->
+                <TextView
+                    android:id="@+id/tvExactAlarmStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginVertical="8dp"
+                    android:background="@drawable/bg_status_info"
+                    android:padding="12dp"
+                    android:text="检查中..."
+                    android:textSize="14sp" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/btnExactAlarmSettings"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="允许精确闹钟" />
+
                 <TextView
                     android:id="@+id/tvBackgroundRecommendation"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text=""
-                    android:textSize="12sp"
-                    android:textColor="?android:textColorSecondary"
                     android:paddingTop="8dp"
+                    android:text=""
+                    android:textColor="?android:textColorSecondary"
+                    android:textSize="12sp"
                     android:visibility="gone" />
 
-                <!-- 查看详细说明按钮 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnShowRecommendation"
+                    style="@style/Widget.Material3.Button.TextButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="查看详细说明"
                     android:layout_marginTop="8dp"
-                    style="@style/Widget.Material3.Button.TextButton" />
-
+                    android:text="查看详细说明" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- 日志管理 -->
         <com.google.android.material.card.MaterialCardView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="16dp"
-            app:cardElevation="2dp"
-            app:cardCornerRadius="8dp">
+            app:cardCornerRadius="8dp"
+            app:cardElevation="2dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -350,17 +349,16 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:paddingBottom="8dp"
                     android:text="日志管理"
                     android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:paddingBottom="8dp" />
+                    android:textStyle="bold" />
 
-                <!-- 日志保留天数 -->
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:orientation="horizontal"
                     android:gravity="center_vertical"
+                    android:orientation="horizontal"
                     android:paddingVertical="8dp">
 
                     <TextView
@@ -379,26 +377,22 @@
                         android:textStyle="bold" />
                 </LinearLayout>
 
-                <!-- 清理日志按钮 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnCleanLogs"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="清理旧日志"
                     android:layout_marginTop="8dp"
-                    style="@style/Widget.Material3.Button.OutlinedButton" />
+                    android:text="清理旧日志" />
 
-                <!-- 导出日志按钮 -->
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btnExportLogs"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="导出日志"
                     android:layout_marginTop="8dp"
-                    style="@style/Widget.Material3.Button.OutlinedButton" />
+                    android:text="导出日志" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
     </LinearLayout>
-
 </ScrollView>

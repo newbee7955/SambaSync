@@ -54,6 +54,7 @@ class TaskHistoryAdapter(
                     SyncStatus.PENDING -> "等待中"
                     SyncStatus.PARTIAL_SUCCESS -> "部分成功"
                     SyncStatus.CANCELLED -> "已取消"
+                    SyncStatus.WAITING_FOR_CONFLICT_RESOLUTION -> "待处理冲突"
                     else -> "未知"
                 }
                 tvStatus.text = statusText
@@ -64,6 +65,7 @@ class TaskHistoryAdapter(
                     SyncStatus.FAILED -> android.graphics.Color.parseColor("#F44336")
                     SyncStatus.RUNNING -> android.graphics.Color.parseColor("#2196F3")
                     SyncStatus.CANCELLED -> android.graphics.Color.parseColor("#FF9800")
+                    SyncStatus.WAITING_FOR_CONFLICT_RESOLUTION -> android.graphics.Color.parseColor("#FF9800")
                     else -> android.graphics.Color.parseColor("#9E9E9E")
                 }
                 tvStatus.setTextColor(statusColor)

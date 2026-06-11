@@ -426,24 +426,54 @@ class FileBrowserFragment : Fragment() {
         val isAudio = isAudioFile(file)
         val isText = isTextFile(file)
         val isOffice = isOfficeFile(file)
-        
+
         val options = mutableListOf<String>()
         if (isImage || isVideo || isAudio || isText || isOffice) {
             options.add("预览")
         }
-        options.addAll(listOf("下载", "删除", "详情", "取消"))
-        
+        options.addAll(listOf("下载", "重命名", "删除", "详情", "取消"))
+
         MaterialAlertDialogBuilder(requireContext())
             .setTitle(file.fileName)
             .setItems(options.toTypedArray()) { _, which ->
                 val baseOffset = if (isImage || isVideo || isAudio || isText || isOffice) 1 else 0
                 when (which) {
                     0 -> if (baseOffset == 1) previewFile(file) else downloadFile(file)
-                    1 -> if (baseOffset == 1) downloadFile(file) else deleteFile(file)
-                    2 -> if (baseOffset == 1) deleteFile(file) else showFileDetails(file)
-                    3 -> if (baseOffset == 1) showFileDetails(file) else {}
+                    1 -> if (baseOffset == 1) downloadFile(file) else showRenameDialog(file)
+                    2 -> if (baseOffset == 1) showRenameDialog(file) else deleteFile(file)
+                    3 -> if (baseOffset == 1) deleteFile(file) else showFileDetails(file)
+                    4 -> if (baseOffset == 1) showFileDetails(file) else {}
                 }
             }
+            .show()
+    }
+
+    /**
+     * 显示重命名对话框
+     */
+    private fun showRenameDialog(file: SmbFileInfo) {
+        val user = currentUser ?: return
+
+        val editText = EditText(requireContext()).apply {
+            setText(file.fileName)
+            setSelection(file.fileName.length) // 选中全部文本
+        }
+
+        MaterialAlertDialogBuilder(requireContext())
+            .setTitle("重命名")
+            .setMessage("请输入新名称")
+            .setView(editText)
+            .setPositiveButton("确定") { _, _ ->
+                val newName = editText.text.toString().trim()
+                if (newName.isEmpty()) {
+                    Toast.makeText(requireContext(), "名称不能为空", Toast.LENGTH_SHORT).show()
+                } else if (newName == file.fileName) {
+                    Toast.makeText(requireContext(), "名称未改变", Toast.LENGTH_SHORT).show()
+                } else {
+                    viewModel.renameFile(user.userId, file, newName, currentPath)
+                }
+            }
+            .setNegativeButton("取消", null)
             .show()
     }
     

@@ -22,6 +22,10 @@ class SyncTaskRepository @Inject constructor(
     fun getAllTasks(): Flow<List<SyncTask>> {
         return syncTaskDao.getAllTasks()
     }
+
+    suspend fun getAllTasksList(): List<SyncTask> {
+        return syncTaskDao.getAllTasksList()
+    }
     
     /**
      * 根据ID获取任务

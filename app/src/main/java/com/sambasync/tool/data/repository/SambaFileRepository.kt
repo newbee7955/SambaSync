@@ -109,8 +109,26 @@ class SambaFileRepository @Inject constructor(
             val user = userDao.getUserById(userId) ?: throw Exception("用户不存在")
             val password = user.passwordKey?.let { encryptionService.decryptPassword(it) }
             val context = connectionPool.getConnection(user, password)
-            
+
             fileTransferService.createRemoteFolder(context, remotePath)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * 重命名文件或文件夹
+     * @param userId 用户ID
+     * @param oldPath 原路径
+     * @param newPath 新路径
+     */
+    suspend fun renameFile(userId: String, oldPath: String, newPath: String): Result<Unit> = withContext(Dispatchers.IO) {
+        try {
+            val user = userDao.getUserById(userId) ?: throw Exception("用户不存在")
+            val password = user.passwordKey?.let { encryptionService.decryptPassword(it) }
+            val context = connectionPool.getConnection(user, password)
+
+            fileTransferService.renameRemoteFile(context, oldPath, newPath)
         } catch (e: Exception) {
             Result.failure(e)
         }

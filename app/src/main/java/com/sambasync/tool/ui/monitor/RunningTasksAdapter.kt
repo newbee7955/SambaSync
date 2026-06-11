@@ -11,7 +11,8 @@ import com.sambasync.tool.databinding.ItemRunningTaskBinding
  * 正在运行的任务适配器
  */
 class RunningTasksAdapter(
-    private val onCancelClick: (String) -> Unit
+    private val onCancelClick: (String) -> Unit,
+    private val onPauseClick: (String) -> Unit = {}
 ) : ListAdapter<TaskProgress, RunningTasksAdapter.ViewHolder>(DiffCallback()) {
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
@@ -20,7 +21,7 @@ class RunningTasksAdapter(
             parent,
             false
         )
-        return ViewHolder(binding, onCancelClick)
+        return ViewHolder(binding, onCancelClick, onPauseClick)
     }
 
     override fun onBindViewHolder(holder: ViewHolder, position: Int) {
@@ -29,7 +30,8 @@ class RunningTasksAdapter(
 
     class ViewHolder(
         private val binding: ItemRunningTaskBinding,
-        private val onCancelClick: (String) -> Unit
+        private val onCancelClick: (String) -> Unit,
+        private val onPauseClick: (String) -> Unit
     ) : RecyclerView.ViewHolder(binding.root) {
 
         fun bind(taskProgress: TaskProgress) {
@@ -38,9 +40,13 @@ class RunningTasksAdapter(
                 tvMessage.text = taskProgress.message
                 progressBar.progress = taskProgress.progress
                 tvProgress.text = "${taskProgress.progress}%"
-                
+
                 btnCancel.setOnClickListener {
                     onCancelClick(taskProgress.task.taskId)
+                }
+
+                btnPause.setOnClickListener {
+                    onPauseClick(taskProgress.task.taskId)
                 }
             }
         }

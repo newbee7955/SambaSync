@@ -83,6 +83,7 @@ class TaskAdapter(
                 SyncStatus.PENDING -> "待同步"
                 SyncStatus.RUNNING -> "同步中"
                 SyncStatus.CANCELLED -> "已取消"
+                SyncStatus.WAITING_FOR_CONFLICT_RESOLUTION -> "待处理冲突"
                 null -> "未同步"
             }
         }
@@ -95,6 +96,7 @@ class TaskAdapter(
                 SyncStatus.PENDING -> R.drawable.bg_status_neutral
                 SyncStatus.RUNNING -> R.drawable.bg_status_info
                 SyncStatus.CANCELLED -> R.drawable.bg_status_warning
+                SyncStatus.WAITING_FOR_CONFLICT_RESOLUTION -> R.drawable.bg_status_warning
                 null -> R.drawable.bg_status_neutral
             }
         }
