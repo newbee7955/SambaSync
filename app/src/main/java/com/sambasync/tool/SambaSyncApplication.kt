@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.os.Build
 import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
+import com.google.android.material.color.DynamicColors
 import com.sambasync.tool.core.notification.NotificationHelper
 import com.sambasync.tool.core.sync.ScheduleManager
 import dagger.hilt.android.HiltAndroidApp
@@ -26,6 +27,9 @@ class SambaSyncApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        
+        // 启用 Material You 动态颜色
+        DynamicColors.applyToActivitiesIfAvailable(this)
         
         // 通知渠道现在由 NotificationHelper 统一管理
         // 它在 Hilt 注入时会自动通过 init 块创建
