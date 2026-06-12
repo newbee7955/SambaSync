@@ -6,7 +6,7 @@ base-ref: c5b8fd9595c9281a95360b19531d5a9bd16597de
 
 # UI Visual Refresh Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** Upgrade the app's visual aesthetics by integrating Material You Dynamic Colors, standardizing MD3 theme attributes in layouts and drawables, and adding animated vector drawables for sync feedback.
 
@@ -116,7 +116,7 @@ git commit -m "style(theme): map semantic colors to MD3 containers and refine sh
 - Modify: `app/src/main/res/drawable/bg_status_warning.xml`
 - Modify: `app/src/main/res/drawable/bg_status_info.xml`
 
-- [ ] **Step 1: Replace hardcoded HEX colors with semantic theme attributes in bg_status_success**
+- [x] **Step 1: Replace hardcoded HEX colors with semantic theme attributes in bg_status_success**
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -127,7 +127,7 @@ git commit -m "style(theme): map semantic colors to MD3 containers and refine sh
 </shape>
 ```
 
-- [ ] **Step 2: Replace hardcoded HEX colors in bg_status_error**
+- [x] **Step 2: Replace hardcoded HEX colors in bg_status_error**
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -138,7 +138,7 @@ git commit -m "style(theme): map semantic colors to MD3 containers and refine sh
 </shape>
 ```
 
-- [ ] **Step 3: Replace hardcoded HEX colors in bg_status_warning**
+- [x] **Step 3: Replace hardcoded HEX colors in bg_status_warning**
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -149,7 +149,7 @@ git commit -m "style(theme): map semantic colors to MD3 containers and refine sh
 </shape>
 ```
 
-- [ ] **Step 4: Replace hardcoded HEX colors in bg_status_info**
+- [x] **Step 4: Replace hardcoded HEX colors in bg_status_info**
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -160,7 +160,7 @@ git commit -m "style(theme): map semantic colors to MD3 containers and refine sh
 </shape>
 ```
 
-- [ ] **Step 5: Verify build succeeds**
+- [x] **Step 5: Verify build succeeds**
 
 Run: `./gradlew assembleDebug`
 Expected: BUILD SUCCESSFUL
