@@ -1,0 +1,20 @@
+workflow: full
+phase: archive
+design_doc: docs/superpowers/specs/2026-06-12-ui-visual-refresh-design.md
+plan: docs/superpowers/plans/2026-06-12-ui-visual-refresh.md
+base_ref: c5b8fd9595c9281a95360b19531d5a9bd16597de
+build_mode: subagent-driven-development
+build_pause: null
+subagent_dispatch: confirmed
+tdd_mode: direct
+isolation: branch
+verify_mode: full
+verify_result: pass
+verification_report: docs/superpowers/reports/2026-06-12-ui-visual-refresh-verify.md
+branch_status: handled
+created_at: 2026-06-12
+verified_at: 2026-06-12
+archived: false
+handoff_context: openspec/changes/ui-visual-refresh/.comet/handoff/design-context.json
+handoff_hash: c483a82bf3b0fe904fb26924fc27c586159b0a9fbef133fa356842c41dd890db
+build_command: ./gradlew assembleDebug

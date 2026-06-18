@@ -1,0 +1,12 @@
+{
+  "change": "core-flow-refactor",
+  "phase": "design",
+  "mode": "default",
+  "source_paths": [
+    "openspec/changes/core-flow-refactor/proposal.md",
+    "openspec/changes/core-flow-refactor/design.md",
+    "openspec/changes/core-flow-refactor/tasks.md"
+  ],
+  "generated_at": "2026-06-12",
+  "context_compression": "off"
+}
