@@ -1,12 +1,17 @@
 package com.sambasync.tool.data.model
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /**
  * 同步日志数据模型
  */
-@Entity(tableName = "sync_logs")
+@Entity(tableName = "sync_logs", indices = [
+    Index(value = ["triggerKey"], unique = true),
+    Index("startTime", "logId"), Index("status", "startTime", "logId"),
+    Index(value = ["taskId", "startTime"], orders = [Index.Order.ASC, Index.Order.DESC])
+])
 data class SyncLog(
     @PrimaryKey
     val logId: String, // 日志唯一标识
@@ -36,7 +41,10 @@ data class SyncLog(
     val conflictCount: Int = 0, // 冲突文件数
     val conflictDetails: String? = null, // 冲突详情（JSON格式）
     
-    val createTime: Long = System.currentTimeMillis() // 创建时间
+    val createTime: Long = System.currentTimeMillis(),
+    val parentRunId: String? = null,
+    val triggerKey: String? = null,
+    val triggerSource: String? = null
 )
 
 /**
@@ -44,6 +52,7 @@ data class SyncLog(
  */
 enum class SyncLogStatus {
     STARTED,        // 已开始
+    WAITING,
     RUNNING,        // 运行中
     SUCCESS,        // 成功
     FAILED,         // 失败

@@ -4,1036 +4,420 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.util.Log
-import android.view.LayoutInflater
 import android.view.View
-import android.view.ViewGroup
-import android.view.animation.AnimationUtils
-import android.widget.AdapterView
-import android.widget.ArrayAdapter
 import android.widget.EditText
-import android.widget.Toast
+import android.widget.PopupMenu
+import android.widget.ImageView
+import android.widget.LinearLayout
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.sambasync.tool.R
+import com.sambasync.tool.core.samba.SmbEndpoint
+import com.sambasync.tool.core.samba.SmbThumbnailLoader
 import com.sambasync.tool.data.model.SambaUser
 import com.sambasync.tool.data.model.SmbFileInfo
 import com.sambasync.tool.databinding.FragmentFileBrowserBinding
+import com.sambasync.tool.ui.MainActivity
+import com.sambasync.tool.ui.common.formatWhen
+import com.sambasync.tool.ui.users.ConnectionEditorDialog
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import javax.inject.Inject
 
-/**
- * 文件浏览Fragment
- * 浏览Samba服务器文件，支持上传/下载/删除等操作
- */
 @AndroidEntryPoint
-class FileBrowserFragment : Fragment() {
-    private var _binding: FragmentFileBrowserBinding? = null
-    private val binding get() = _binding!!
-    private val viewModel: FileBrowserViewModel by viewModels()
-    
-    private lateinit var fileAdapter: FileAdapter
-    private lateinit var transferLogAdapter: TransferLogAdapter
-    private var currentUser: SambaUser? = null
-    private var currentPath: String = "/"
-    private var users: List<SambaUser> = emptyList()
-    private var isFabMenuOpen = false
-    
-    // 文件选择器
-    private val filePickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            result.data?.data?.let { uri ->
-                currentUser?.let { user ->
-                    uploadFileWithUser(uri, user)
-                } ?: run {
-                    Toast.makeText(requireContext(), "请先选择用户", Toast.LENGTH_SHORT).show()
-                }
-            }
+class FileBrowserFragment : Fragment(R.layout.fragment_file_browser) {
+    private val model: FileBrowserViewModel by viewModels()
+    @Inject lateinit var transfers: BrowserTransfers
+    @Inject lateinit var thumbnailLoader: SmbThumbnailLoader
+    private var binding: FragmentFileBrowserBinding? = null
+    private lateinit var adapter: FileAdapter
+    private var thumbnails: FileThumbnailViewport? = null
+    private var accounts = emptyList<SambaUser>()
+    private var account: SambaUser? = null
+    private var trailPath = ""
+
+    private val uploadPicker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { docs ->
+        if (docs.isEmpty()) clearPicker() else {
+            for (uri in docs) runCatching { requireContext().contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            reviewTransfer(docs, null)
         }
     }
-    
-    // 多文件选择器
-    private val multiFilePickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val uris = mutableListOf<Uri>()
-            val names = mutableListOf<String>()
-            
-            result.data?.clipData?.let { clipData ->
-                for (i in 0 until clipData.itemCount) {
-                    clipData.getItemAt(i).uri?.let { uri ->
-                        uris.add(uri)
-                        names.add(getFileNameFromUri(uri) ?: "unnamed_$i")
-                    }
-                }
-            } ?: result.data?.data?.let { uri ->
-                uris.add(uri)
-                names.add(getFileNameFromUri(uri) ?: "unnamed_0")
-            }
-            
-            if (uris.isNotEmpty()) {
-                currentUser?.let { user ->
-                    if (uris.size == 1) {
-                        uploadFileWithUser(uris[0], user)
-                    } else {
-                        Toast.makeText(requireContext(), "开始上传 ${uris.size} 个文件", Toast.LENGTH_SHORT).show()
-                        viewModel.uploadFiles(user.userId, currentPath, uris, names)
-                    }
-                } ?: run {
-                    Toast.makeText(requireContext(), "请先选择用户", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+    private val treePicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        val uri = data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) clearPicker() else try {
+            val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            require(flags == (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)) { "请选择可读写的手机目录。" }
+            requireContext().contentResolver.takePersistableUriPermission(uri, flags)
+            reviewTransfer(emptyList(), uri)
+        } catch (e: Exception) { clearPicker(); model.feedback.value = e.localizedMessage.orEmpty() }
     }
 
-    // 下载目录选择器
-    private val downloadDirPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? ->
-        uri?.let {
-            // 记录选择的目录并执行下载
-            val selectedFile: SmbFileInfo? = pendingDownloadFile
-            if (selectedFile != null) {
-                executeDownload(selectedFile, it)
-                pendingDownloadFile = null
-            } else if (pendingDownloadFiles != null) {
-                executeBatchDownload(pendingDownloadFiles!!, it)
-                pendingDownloadFiles = null
-            }
-        }
-    }
-
-    private var pendingDownloadFile: SmbFileInfo? = null
-    private var pendingDownloadFiles: List<SmbFileInfo>? = null
-
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View {
-        _binding = FragmentFileBrowserBinding.inflate(inflater, container, false)
-        return binding.root
-    }
-    
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        setupUI()
-        observeData()
-    }
-    
-    private fun setupUI() {
-        // 设置RecyclerView
-        fileAdapter = FileAdapter(
+        val b = FragmentFileBrowserBinding.bind(view)
+        binding = b
+        trailPath = ""
+        adapter = FileAdapter(
             onItemClick = { file ->
-                if (file.isDirectory) {
-                    // 进入目录
-                    navigateToDirectory(file.filePath)
-                } else {
-                    // 显示文件详情或下载
-                    showFileOptions(file)
-                }
+                if (file.isDirectory) navigate(file.filePath)
+                else previewDialog(file)?.show(childFragmentManager, "preview") ?: options(file)
             },
-            onItemLongClick = { file ->
-                // 长按进入选择模式
-                fileAdapter.enterSelectionMode()
-                showBottomActionBar(true)
-                updateSelectionCount()
+            onItemLongClick = { true },
+            onItemActions = ::options,
+            onSelectionChanged = { n ->
+                binding?.selected?.apply {
+                    isVisible = adapter.isSelecting()
+                    text = if (n > 0) "已选择 $n 项 · 文件操作" else getString(R.string.ui_select_cancel)
+                }
+                model.selection = adapter.selectedPaths()
+            })
+        adapter.stateRestorationPolicy = RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
+        b.files.layoutManager = LinearLayoutManager(requireContext())
+        b.files.adapter = adapter
+        thumbnails = FileThumbnailViewport(b.files, adapter, viewLifecycleOwner.lifecycleScope, thumbnailLoader::load)
+        if (model.selection.isNotEmpty()) adapter.restoreSelection(model.selection)
+        b.add.setOnClickListener { ConnectionEditorDialog.create().show(childFragmentManager, "new_connection") }
+        childFragmentManager.setFragmentResultListener(ConnectionEditorDialog.RESULT, viewLifecycleOwner) { _, result ->
+            val id = result.getString("id")
+            model.saved["account"] = id
+            thumbnails?.setDirectory(null)
+            account = null
+            viewLifecycleOwner.lifecycleScope.launch {
+                val user = model.accounts.getUserById(id.orEmpty())
+                if (model.saved.get<String>("account") == id) selectAccount(user)
+            }
+        }
+        b.connection.setOnClickListener {
+            if (accounts.isEmpty()) b.add.performClick() else MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.choose_connection)
+                .setItems(accounts.map { it.userAlias }.toTypedArray()) { _, i -> selectAccount(accounts[i]) }.show()
+        }
+        b.actions.setOnClickListener { menu(b.actions) }
+        b.upload.setOnClickListener { picker(null) }
+        b.retry.setOnClickListener {
+            account?.let { user ->
+                val path = model.directory.value.path
+                if (path.isBlank()) selectAccount(user) else model.load(user, path, true)
+            }
+        }
+        b.selected.setOnClickListener {
+            val selected = adapter.getSelectedItems()
+            if (selected.isEmpty()) {
+                adapter.exitSelectionMode()
+                return@setOnClickListener
+            }
+            val entries = listOfNotNull("下载选中的文件", "核对并删除", "全选已加载项目", "取消选择", "重命名".takeIf { selected.size == 1 })
+            MaterialAlertDialogBuilder(requireContext()).setTitle("已选择 ${selected.size} 项").setItems(entries.toTypedArray()) { _, i ->
+                when (i) {
+                    0 -> picker(selected)
+                    1 -> delete(selected)
+                    2 -> adapter.selectAll()
+                    3 -> adapter.exitSelectionMode()
+                    4 -> nameDialog("重命名", selected.first().fileName) { name ->
+                        account?.let { model.rename(it, selected.first(), name) }
+                        adapter.exitSelectionMode()
+                    }
+                }
+            }.show()
+        }
+        b.more.setOnClickListener { model.more() }
+        viewLifecycleOwner.lifecycleScope.launch {
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch { model.users.collect { available ->
+                    accounts = available
+                    val target = available.firstOrNull { it.userId == model.saved.get<String>("account") } ?: available.firstOrNull()
+                    if (account?.userId != target?.userId || account?.credentialVersion != target?.credentialVersion ||
+                        target == null || model.directory.value.userId != target.userId) selectAccount(target)
+                    else { account = target; displayAccount(b, target) }
+                    // Recheck the enabled account and credential version after each lifecycle restart.
+                    thumbnails?.start()
+                } }
+                launch { model.directory.collect { renderDirectory(b, it) } }
+                launch { model.feedback.collect { msg -> if (msg.isNotBlank()) {
+                    model.feedback.value = ""
+                    MaterialAlertDialogBuilder(requireContext()).setTitle("文件操作").setMessage(msg).setPositiveButton("关闭", null).show()
+                } } }
+            }
+        }
+    }
+
+    private fun displayAccount(b: FragmentFileBrowserBinding, user: SambaUser?) {
+        b.location.isVisible = user != null
+        b.connection.text = user?.userAlias
+        b.connection.contentDescription = user?.let { getString(R.string.ui_choose_server) + "，" + it.userAlias }
+    }
+
+    private fun renderDirectory(b: FragmentFileBrowserBinding, dir: DirectoryPage) {
+        if (dir !== model.directory.value) return
+        val scope = account?.takeIf { it.userId == dir.userId && dir.path.isNotBlank() }
+            ?.let { ThumbnailDirectory(it.userId, it.credentialVersion, dir.path) }
+        thumbnails?.setDirectory(scope)
+        val files = if (scope == null) emptyList() else dir.files
+        val connected = account != null
+        val empty = files.isEmpty()
+        adapter.submitList(files)
+        b.more.isVisible = dir.more
+        b.files.isVisible = !empty
+        b.emptyPane.isVisible = empty
+        b.fileTools.isVisible = connected && (!empty || (!dir.loading && dir.error == null && dir.path.isNotBlank()))
+        b.upload.isVisible = dir.error == null && !dir.loading
+        b.status.text = dir.error ?: getString(if (dir.more) R.string.ui_files_loaded else R.string.ui_files_entries, files.size)
+        b.add.isVisible = !connected
+        b.retry.isVisible = connected && dir.error != null
+        b.directoryProgress.isVisible = connected && dir.loading
+        b.emptyArt.isVisible = !dir.loading
+        b.emptyTitle.setText(when {
+            !connected -> R.string.ui_files_new_title
+            dir.error != null -> R.string.ui_files_error
+            dir.loading -> R.string.ui_files_loading
+            else -> R.string.ui_files_empty
+        })
+        b.emptyMessage.text = when {
+            !connected -> getString(R.string.ui_files_new_help)
+            dir.error != null -> dir.error
+            dir.loading -> ""
+            else -> getString(R.string.ui_files_empty_help)
+        }
+        b.emptyMessage.isVisible = b.emptyMessage.text.isNotBlank()
+        if (dir.path != trailPath) trail(dir.path)
+    }
+
+    private fun selectAccount(user: SambaUser?) {
+        val same = user?.userId == model.saved.get<String>("account")
+        if (account?.userId != user?.userId || account?.credentialVersion != user?.credentialVersion || user == null) {
+            thumbnails?.setDirectory(null)
+        }
+        if (!same || (account != null && account?.credentialVersion != user?.credentialVersion)) adapter.exitSelectionMode()
+        account = user
+        binding?.let { displayAccount(it, user) }
+        if (user == null) { model.clear(); return }
+        val endpoint = try { SmbEndpoint.from(user) } catch (e: Exception) {
+            model.load(user, user.defaultSharePath.orEmpty()); return
+        }
+        val saved = model.saved.get<String>("path")?.takeIf { same }
+        val path = saved?.let { runCatching { endpoint.resolve(it, true) }.getOrNull() } ?: endpoint.rootUrl
+        model.load(user, path, force = model.directory.value.error != null)
+        binding?.let { renderDirectory(it, model.directory.value) }
+    }
+
+    private fun trail(path: String) {
+        trailPath = path
+        val b = binding ?: return
+        b.trail.removeAllViews()
+        val user = account ?: return
+        val root = runCatching { SmbEndpoint.from(user).rootUrl }.getOrNull() ?: return
+        if (!path.startsWith(root)) return
+        var current = root
+        fun add(name: String, target: String) {
+            val density = resources.displayMetrics.density
+            if (b.trail.childCount > 0) {
+                b.trail.addView(ImageView(requireContext()).apply {
+                    setImageResource(R.drawable.ui_ic_chevron)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }, LinearLayout.LayoutParams((14 * density).toInt(), (14 * density).toInt()))
+            }
+            b.trail.addView(MaterialButton(requireContext(), null, com.google.android.material.R.attr.borderlessButtonStyle).apply {
+                text = name
+                isAllCaps = false
+                minWidth = (48 * density).toInt()
+                minimumWidth = minWidth
+                minHeight = (48 * density).toInt()
+                setPadding((8 * density).toInt(), 0, (8 * density).toInt(), 0)
+                isSelected = target == path
+                contentDescription = (if (isSelected) "当前目录 " else "返回目录 ") + name
+                setOnClickListener { if (target != path) navigate(target) }
+            })
+        }
+        add(user.defaultSharePath.orEmpty().trim('/'), root)
+        for (part in path.removePrefix(root).trim('/').split('/').filter { it.isNotBlank() }) {
+            current = SmbEndpoint.child(current, part, true)
+            add(part, current)
+        }
+        b.trailScroll.post { b.trailScroll.fullScroll(View.FOCUS_RIGHT) }
+    }
+
+    fun handleBack(): Boolean {
+        if (binding == null) return false
+        if (adapter.isSelecting()) { adapter.exitSelectionMode(); return true }
+        val user = account ?: return false
+        val root = runCatching { SmbEndpoint.from(user).rootUrl }.getOrNull() ?: return false
+        val path = model.directory.value.path
+        if (path == root || !path.startsWith(root)) return false
+        navigate(path.trimEnd('/').substringBeforeLast('/') + "/")
+        return true
+    }
+
+    private fun navigate(path: String) {
+        val user = account ?: return
+        thumbnails?.setDirectory(null)
+        adapter.exitSelectionMode()
+        model.load(user, path)
+        binding?.let { renderDirectory(it, model.directory.value) }
+    }
+
+    private fun menu(anchor: View) {
+        PopupMenu(requireContext(), anchor).apply {
+            val dir = model.directory.value
+            if (account != null && dir.path.isNotEmpty()) {
+                menu.add(0, 1, 0, "上传文件")
+                menu.add(0, 2, 1, "新建文件夹")
+                if (dir.files.isNotEmpty()) menu.add(0, 3, 2, "选择多个文件")
+                menu.add(0, 4, 3, "刷新目录")
+            }
+            menu.add(0, 5, 4, R.string.upload_queue)
+            menu.add(0, 6, 5, R.string.connections)
+            menu.add(0, 7, 6, "文件操作历史")
+            setOnMenuItemClickListener {
+                when (it.itemId) {
+                    1 -> picker(null)
+                    2 -> nameDialog("新建文件夹", "") { value -> account?.let { user -> model.mkdir(user, value) } }
+                    3 -> adapter.enterSelectionMode()
+                    4 -> account?.let { user -> model.load(user, dir.path, true) }
+                    5 -> (requireActivity() as MainActivity).openPage("queue")
+                    6 -> (requireActivity() as MainActivity).openPage("connections")
+                    7 -> viewLifecycleOwner.lifecycleScope.launch {
+                        val records = model.operationLogs.first()
+                        val text = records.map { log -> "${formatWhen(log.timestamp)}  ${log.operationType} · ${log.fileName} · ${log.result}" }
+                        MaterialAlertDialogBuilder(requireContext()).setTitle("文件操作历史").apply {
+                            if (text.isEmpty()) setMessage("尚无文件操作记录") else setItems(text.toTypedArray(), null)
+                        }.setPositiveButton("关闭", null).show()
+                    }
+                }
                 true
-            },
-            onSelectionChanged = { count ->
-                updateSelectionCount(count)
             }
-        )
-        
-        binding.recyclerView.apply {
-            layoutManager = LinearLayoutManager(requireContext())
-            adapter = fileAdapter
-            layoutAnimation = AnimationUtils.loadLayoutAnimation(context, R.anim.item_animation_fall_down)
-        }
+        }.show()
+    }
 
-        // 设置传输历史列表
-        transferLogAdapter = TransferLogAdapter()
-        binding.rvTransferHistory.apply {
-            layoutManager = LinearLayoutManager(requireContext())
-            adapter = transferLogAdapter
-        }
-        
-        // 按钮点击事件
-        binding.btnBack.setOnClickListener { navigateBack() }
-        binding.btnRoot.setOnClickListener { navigateToRoot() }
-        binding.btnRefresh.setOnClickListener { refreshCurrentDirectory() }
+    private fun options(file: SmbFileInfo) {
+        val preview = previewDialog(file)
+        val actions = listOfNotNull("预览".takeIf { preview != null }, "下载", "重命名", "核对并删除", "文件详情")
+        MaterialAlertDialogBuilder(requireContext()).setTitle(file.fileName).setItems(actions.toTypedArray()) { _, i ->
+            when (actions[i]) {
+                "预览" -> preview?.show(childFragmentManager, "preview")
+                "下载" -> picker(listOf(file))
+                "重命名" -> nameDialog("重命名", file.fileName) { name -> account?.let { model.rename(it, file, name) } }
+                "核对并删除" -> delete(listOf(file))
+                else -> MaterialAlertDialogBuilder(requireContext()).setTitle(file.fileName)
+                    .setMessage("${file.filePath}\n${file.fileSize} 字节\n修改时间  ${formatWhen(file.lastModified)}").setPositiveButton("关闭", null).show()
+            }
+        }.show()
+    }
 
-        binding.btnTransferHistory.setOnClickListener {
-            showTransferHistory(true)
-        }
-
-        binding.btnCloseHistory.setOnClickListener {
-            showTransferHistory(false)
-        }
-        
-        // FAB菜单点击事件
-        binding.fabMenu.setOnClickListener {
-            toggleFabMenu()
-        }
-        
-        binding.fabCreateFolder.setOnClickListener {
-            toggleFabMenu()
-            showCreateFolderDialog()
-        }
-        
-        binding.fabUploadFile.setOnClickListener {
-            toggleFabMenu()
-            showUploadOptions()
-        }
-        
-        // 底部操作栏按钮
-        binding.btnSelectAll.setOnClickListener {
-            fileAdapter.selectAll()
-            updateSelectionCount()
-        }
-        
-        binding.btnDownload.setOnClickListener {
-            downloadSelectedFiles()
-        }
-        
-        binding.btnDelete.setOnClickListener {
-            deleteSelectedFiles()
-        }
-        
-        binding.btnCancel.setOnClickListener {
-            fileAdapter.exitSelectionMode()
-            showBottomActionBar(false)
+    private fun previewDialog(file: SmbFileInfo): androidx.fragment.app.DialogFragment? {
+        if (file.isDirectory) return null
+        val user = account ?: return null
+        val p = file.filePath
+        val n = file.fileName
+        return when (file.getExtension().lowercase()) {
+            "jpg","jpeg","png","gif","bmp","webp" -> ImagePreviewDialog.newInstance(user.userId,p,n)
+            "mp4","avi","mkv","mov","wmv","flv","m4v","webm" -> VideoPreviewDialog.newInstance(user.userId,p,n)
+            "mp3","wav","flac","aac","ogg","m4a","wma","opus" -> AudioPreviewDialog.newInstance(user.userId,p,n)
+            "doc","docx","xls","xlsx","ppt","pptx","pdf" -> OfficePreviewDialog.newInstance(user.userId,p,n)
+            "txt","log","xml","json","md","csv","html","htm","css","js","java","kt","py","c","cpp","h","sh","bat","ini","cfg","conf","yaml","yml","properties" -> TextPreviewDialog.newInstance(user.userId,p,n)
+            else -> null
         }
     }
-    
-    private fun observeData() {
-        // 观察用户列表
+
+    private fun nameDialog(title: String, value: String, onApply: (String) -> Unit) {
+        val field = EditText(requireContext()).apply { hint = "名称"; setText(value); setSelectAllOnFocus(true) }
+        val dialog = MaterialAlertDialogBuilder(requireContext()).setTitle(title).setView(field).setNegativeButton("取消", null).setPositiveButton("确定", null).create()
+        dialog.setOnShowListener { dialog.getButton(-1).setOnClickListener {
+            val name = field.text.toString()
+            if (runCatching { SmbEndpoint.validateName(name) }.isFailure) field.error = "请输入有效的文件或文件夹名称"
+            else { dialog.dismiss(); onApply(name) }
+        } }
+        dialog.show()
+    }
+
+    private fun delete(files: List<SmbFileInfo>) {
+        val user = account ?: return
+        if (files.isEmpty()) return
+        val checked = BooleanArray(files.size) { true }
+        val paths = files.map { it.filePath }.toTypedArray()
+        MaterialAlertDialogBuilder(requireContext()).setTitle("核对 ${user.userAlias} 上的 ${files.size} 项")
+            .setMultiChoiceItems(paths, checked) { _, i, chosen -> checked[i] = chosen }
+            .setNegativeButton("保留文件", null).setPositiveButton("核对所选项目") { _, _ ->
+                val chosen = files.filterIndexed { i, _ -> checked[i] }
+                if (chosen.isEmpty()) return@setPositiveButton
+                MaterialAlertDialogBuilder(requireContext()).setTitle("从 NAS 删除 ${chosen.size} 项？")
+                    .setMessage("${user.userAlias}（${user.serverAddress}:${user.serverPort}）\n${chosen.joinToString("\n") { it.filePath }}")
+                    .setNegativeButton("保留文件", null).setPositiveButton("从 NAS 删除") { _, _ ->
+                        model.delete(user, chosen); adapter.exitSelectionMode()
+                    }.show()
+            }.show()
+    }
+
+    private fun picker(files: List<SmbFileInfo>?) {
+        val user = account ?: return
+        if (files != null && (files.isEmpty() || files.any { it.isDirectory })) {
+            model.feedback.value = "请选择文件。可进入文件夹后选择其中的文件。"; return
+        }
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.users.collectLatest { userList ->
-                users = userList
-                setupUserSpinner(userList)
-            }
-        }
-        
-        // 观察文件列表
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.files.collectLatest { files ->
-                fileAdapter.submitList(files)
-                // 只有在有用户且不在加载时，才显示空状态
-                if (users.isNotEmpty()) {
-                    binding.tvEmpty.text = getString(R.string.file_list_empty)
-                    binding.tvEmpty.isVisible = files.isEmpty() && !binding.progressBar.isVisible
-                    binding.recyclerView.isVisible = files.isNotEmpty()
-                }
-            }
-        }
-        
-        // 观察加载状态
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.isLoading.collectLatest { isLoading ->
-                binding.progressBar.isVisible = isLoading
-            }
-        }
-
-        // 观察传输历史记录
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.operationLogs.collectLatest { logs ->
-                transferLogAdapter.submitLogs(logs)
-            }
-        }
-        
-        // 观导 UI状态
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.uiState.collectLatest { state ->
-                when (state) {
-                    is FileBrowserViewModel.UiState.Error -> {
-                        // 显示详细错误信息
-                        Toast.makeText(requireContext(), state.message, Toast.LENGTH_LONG).show()
-                        Log.e(TAG, "加载文件错误: ${state.message}")
-                                        
-                        // 在空状态也显示错误信息
-                        if (users.isNotEmpty()) {
-                            binding.tvEmpty.text = "加载失败: ${state.message}"
-                            binding.tvEmpty.isVisible = true
-                            binding.recyclerView.isVisible = false
-                        }
-                                        
-                        viewModel.resetUiState()
-                    }
-                    is FileBrowserViewModel.UiState.Success -> {
-                        // 显示成功消息(支持多行)
-                        binding.progressBar.isVisible = false
-                        binding.layoutTransferProgress.isVisible = false
-                        
-                        MaterialAlertDialogBuilder(requireContext())
-                            .setTitle("操作完成")
-                            .setMessage(state.message)
-                            .setIcon(R.drawable.ic_checkbox_checked)
-                            .setPositiveButton("确定", null)
-                            .show()
-                        viewModel.resetUiState()
-                        // 刷新列表
-                        refreshCurrentDirectory()
-                    }
-                    is FileBrowserViewModel.UiState.Progress -> {
-                        // 隐藏加载圆圈，显示顶部传输进度条
-                        binding.progressBar.isVisible = false
-                        binding.layoutTransferProgress.isVisible = true
-                        binding.transferProgressBar.progress = state.percentage
-                        binding.tvTransferStatus.text = state.message
-                        
-                        if (state.percentage % 20 == 0) { 
-                             Log.d(TAG, "传输进度: ${state.message}")
-                        }
-                    }
-                    is FileBrowserViewModel.UiState.Idle -> {
-                        binding.progressBar.isVisible = false
-                        binding.layoutTransferProgress.isVisible = false
-                    }
-                    else -> {
-                        binding.progressBar.isVisible = false
-                        binding.layoutTransferProgress.isVisible = false
-                    }
-                }
-            }
-        }
-    }
-    
-    private fun setupUserSpinner(userList: List<SambaUser>) {
-        if (userList.isEmpty()) {
-            binding.tvEmpty.text = getString(R.string.file_browser_no_user)
-            binding.tvEmpty.isVisible = true
-            binding.recyclerView.isVisible = false
-            // 隐藏操作区域
-            binding.spinnerUser.isEnabled = false
-            binding.btnBack.isEnabled = false
-            binding.btnRoot.isEnabled = false
-            binding.btnRefresh.isEnabled = false
-            return
-        }
-        
-        // 有用户时，启用操作区域
-        binding.spinnerUser.isEnabled = true
-        binding.btnBack.isEnabled = true
-        binding.btnRoot.isEnabled = true
-        binding.btnRefresh.isEnabled = true
-        
-        val userNames = userList.map { it.userAlias }
-        val adapter = ArrayAdapter(
-            requireContext(),
-            android.R.layout.simple_spinner_item,
-            userNames
-        ).apply {
-            setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-        }
-        
-        binding.spinnerUser.adapter = adapter
-        binding.spinnerUser.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                currentUser = userList[position]
-                navigateToRoot()
-            }
-            
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-    }
-    
-    private fun navigateToDirectory(path: String) {
-        currentPath = path
-        // 显示路径时移除SMB URL前缀，只保留路径部分
-        val user = currentUser
-        val displayPath = if (user != null && path.startsWith("smb://")) {
-            // 移除 smb://server:port/ 部分
-            path.substringAfter("smb://${user.serverAddress}:${user.serverPort}/", path)
-        } else {
-            path
-        }
-        binding.tvCurrentPath.text = displayPath.ifEmpty { "/" }
-        loadFiles()
-    }
-    
-    private fun navigateBack() {
-        val user = currentUser ?: return
-        val rootPath = if (user.defaultSharePath?.isNotEmpty() == true) {
-            "smb://${user.serverAddress}:${user.serverPort}/${user.defaultSharePath?.trim('/')}/"
-        } else {
-            "smb://${user.serverAddress}:${user.serverPort}/"
-        }
-        
-        if (currentPath == rootPath) {
-            Toast.makeText(requireContext(), "已在根目录", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        // 移除末尾的 /
-        val trimmedPath = currentPath.trimEnd('/')
-        // 获取父目录
-        val parentPath = trimmedPath.substringBeforeLast('/', "")
-        
-        if (parentPath.isEmpty() || parentPath == "smb:") {
-            navigateToRoot()
-        } else {
-            navigateToDirectory("$parentPath/")
-        }
-    }
-    
-    private fun navigateToRoot() {
-        val user = currentUser ?: return
-        // 构建完整的SMB URL
-        val sharePath = user.defaultSharePath?.trim('/') ?: ""
-        currentPath = if (sharePath.isNotEmpty()) {
-            "smb://${user.serverAddress}:${user.serverPort}/$sharePath/"
-        } else {
-            "smb://${user.serverAddress}:${user.serverPort}/"
-        }
-        
-        // 调试日志
-        Log.d(TAG, "navigateToRoot: user=${user.userAlias}, server=${user.serverAddress}, sharePath=$sharePath")
-        Log.d(TAG, "navigateToRoot: 构建的完整URL=$currentPath")
-        
-        binding.tvCurrentPath.text = sharePath.ifEmpty { "/" }
-        loadFiles()
-    }
-    
-    private fun refreshCurrentDirectory() {
-        loadFiles()
-    }
-    
-    private fun loadFiles() {
-        val user = currentUser
-        if (user == null) {
-            Toast.makeText(requireContext(), "请先选择用户", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        Log.d(TAG, "loadFiles: userId=${user.userId}, currentPath=$currentPath")
-        viewModel.loadFiles(user.userId, currentPath)
-    }
-    
-    private fun showFileOptions(file: SmbFileInfo) {
-        // 根据文件类型显示不同的选项
-        val isImage = isImageFile(file)
-        val isVideo = isVideoFile(file)
-        val isAudio = isAudioFile(file)
-        val isText = isTextFile(file)
-        val isOffice = isOfficeFile(file)
-
-        val options = mutableListOf<String>()
-        if (isImage || isVideo || isAudio || isText || isOffice) {
-            options.add("预览")
-        }
-        options.addAll(listOf("下载", "重命名", "删除", "详情", "取消"))
-
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(file.fileName)
-            .setItems(options.toTypedArray()) { _, which ->
-                val baseOffset = if (isImage || isVideo || isAudio || isText || isOffice) 1 else 0
-                when (which) {
-                    0 -> if (baseOffset == 1) previewFile(file) else downloadFile(file)
-                    1 -> if (baseOffset == 1) downloadFile(file) else showRenameDialog(file)
-                    2 -> if (baseOffset == 1) showRenameDialog(file) else deleteFile(file)
-                    3 -> if (baseOffset == 1) deleteFile(file) else showFileDetails(file)
-                    4 -> if (baseOffset == 1) showFileDetails(file) else {}
-                }
-            }
-            .show()
-    }
-
-    /**
-     * 显示重命名对话框
-     */
-    private fun showRenameDialog(file: SmbFileInfo) {
-        val user = currentUser ?: return
-
-        val editText = EditText(requireContext()).apply {
-            setText(file.fileName)
-            setSelection(file.fileName.length) // 选中全部文本
-        }
-
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("重命名")
-            .setMessage("请输入新名称")
-            .setView(editText)
-            .setPositiveButton("确定") { _, _ ->
-                val newName = editText.text.toString().trim()
-                if (newName.isEmpty()) {
-                    Toast.makeText(requireContext(), "名称不能为空", Toast.LENGTH_SHORT).show()
-                } else if (newName == file.fileName) {
-                    Toast.makeText(requireContext(), "名称未改变", Toast.LENGTH_SHORT).show()
-                } else {
-                    viewModel.renameFile(user.userId, file, newName, currentPath)
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-    
-    private fun showFileDetails(file: SmbFileInfo) {
-        val details = buildString {
-            append("文件名: ${file.fileName}\n")
-            append("大小: ${file.getFormattedSize()}\n")
-            append("修改时间: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.getDefault()).format(java.util.Date(file.lastModified))}\n")
-            append("路径: ${file.filePath}\n")
-            if (file.md5Checksum != null) {
-                append("MD5: ${file.md5Checksum}\n")
-            }
-            append("可读: ${if (file.canRead) "是" else "否"}\n")
-            append("可写: ${if (file.canWrite) "是" else "否"}")
-        }
-        
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("文件详情")
-            .setMessage(details)
-            .setPositiveButton("确定", null)
-            .show()
-    }
-    
-    private fun downloadFile(file: SmbFileInfo) {
-        val user = currentUser ?: return
-        
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("下载文件")
-            .setMessage("请选择保存位置")
-            .setPositiveButton("选择文件夹") { _, _ ->
-                pendingDownloadFile = file
-                downloadDirPickerLauncher.launch(null)
-            }
-            .setNeutralButton("默认下载目录") { _, _ ->
-                Toast.makeText(requireContext(), "开始下载: ${file.fileName}", Toast.LENGTH_SHORT).show()
-                viewModel.downloadFile(user.userId, file)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-    
-    private fun executeDownload(file: SmbFileInfo, uri: Uri) {
-        val user = currentUser ?: return
-        // 注意：这里需要处理 Uri 到 File 的转换，或者让 ViewModel 支持 Uri
-        // 为了简化，我们暂时打印路径并使用默认方式，或者尝试从 Uri 获取 File
-        // 在 Android 中，通常下载到 Uri 指定的位置需要用到 DocumentFile 和 ContentResolver
-        // 这里我们尝试通过 Uri 获取路径，如果失败则使用默认
-        val path = uri.path ?: ""
-        val localDir = if (path.isNotEmpty()) java.io.File(path) else null
-        
-        Toast.makeText(requireContext(), "开始下载到: $path", Toast.LENGTH_SHORT).show()
-        viewModel.downloadFile(user.userId, file, localDir)
-    }
-    
-    private fun downloadSelectedFiles() {
-        val selectedFiles = fileAdapter.getSelectedItems()
-        if (selectedFiles.isEmpty()) {
-            Toast.makeText(requireContext(), "请先选择文件", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("批量下载")
-            .setMessage("已选择 ${selectedFiles.size} 个文件，请选择保存位置")
-            .setPositiveButton("选择文件夹") { _, _ ->
-                pendingDownloadFiles = selectedFiles
-                downloadDirPickerLauncher.launch(null)
-            }
-            .setNeutralButton("默认下载目录") { _, _ ->
-                val user = currentUser ?: return@setNeutralButton
-                Toast.makeText(requireContext(), "开始下载 ${selectedFiles.size} 个文件", Toast.LENGTH_SHORT).show()
-                viewModel.downloadFiles(user.userId, selectedFiles)
-                fileAdapter.exitSelectionMode()
-                showBottomActionBar(false)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    private fun executeBatchDownload(files: List<SmbFileInfo>, uri: Uri) {
-        val user = currentUser ?: return
-        val path = uri.path ?: ""
-        val localDir = if (path.isNotEmpty()) java.io.File(path) else null
-
-        Toast.makeText(requireContext(), "开始批量下载到: $path", Toast.LENGTH_SHORT).show()
-        viewModel.downloadFiles(user.userId, files, localDir)
-        
-        fileAdapter.exitSelectionMode()
-        showBottomActionBar(false)
-    }
-    
-    private fun deleteFile(file: SmbFileInfo) {
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("删除文件")
-            .setMessage("确定要删除 ${file.fileName} 吗？")
-            .setPositiveButton("删除") { _, _ ->
-                val user = currentUser ?: return@setPositiveButton
-                viewModel.deleteFile(user.userId, file)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-    
-    private fun deleteSelectedFiles() {
-        val selectedFiles = fileAdapter.getSelectedItems()
-        if (selectedFiles.isEmpty()) {
-            Toast.makeText(requireContext(), "请先选择文件", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("删除文件")
-            .setMessage(getString(R.string.file_delete_confirm, selectedFiles.size))
-            .setPositiveButton("删除") { _, _ ->
-                val user = currentUser ?: return@setPositiveButton
-                viewModel.deleteFiles(user.userId, selectedFiles)
-                fileAdapter.exitSelectionMode()
-                showBottomActionBar(false)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-    
-    private fun showBottomActionBar(show: Boolean) {
-        binding.bottomActionBar.isVisible = show
-    }
-    
-    private fun updateSelectionCount(count: Int = -1) {
-        val finalCount = if (count >= 0) count else fileAdapter.getSelectedCount()
-        binding.tvSelectionCount.text = "已选择 $finalCount 项"
-    }
-    
-    /**
-     * 预览文件（图片/视频/音频/文本/Office文档）
-     */
-    private fun previewFile(file: SmbFileInfo) {
-        val user = currentUser ?: return
-        
-        when {
-            isImageFile(file) -> {
-                // 预览图片
-                Toast.makeText(requireContext(), "正在加载图片...", Toast.LENGTH_SHORT).show()
-                ImagePreviewDialog.newInstance(user.userId, file.filePath, file.fileName)
-                    .show(childFragmentManager, "ImagePreviewDialog")
-            }
-            isVideoFile(file) -> {
-                // 预览视频
-                Toast.makeText(requireContext(), "正在加载视频...", Toast.LENGTH_SHORT).show()
-                VideoPreviewDialog.newInstance(user.userId, file.filePath, file.fileName)
-                    .show(childFragmentManager, "VideoPreviewDialog")
-            }
-            isAudioFile(file) -> {
-                // 预览音频
-                Toast.makeText(requireContext(), "正在加载音频...", Toast.LENGTH_SHORT).show()
-                AudioPreviewDialog.newInstance(user.userId, file.filePath, file.fileName)
-                    .show(childFragmentManager, "AudioPreviewDialog")
-            }
-            isTextFile(file) -> {
-                // 预览文本
-                Toast.makeText(requireContext(), "正在加载文本...", Toast.LENGTH_SHORT).show()
-                TextPreviewDialog.newInstance(user.userId, file.filePath, file.fileName)
-                    .show(childFragmentManager, "TextPreviewDialog")
-            }
-            isOfficeFile(file) -> {
-                // 预览Office文档
-                Toast.makeText(requireContext(), "正在加载Office文档...", Toast.LENGTH_SHORT).show()
-                OfficePreviewDialog.newInstance(user.userId, file.filePath, file.fileName)
-                    .show(childFragmentManager, "OfficePreviewDialog")
-            }
-            else -> {
-                Toast.makeText(requireContext(), "不支持预览此文件类型", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    
-    /**
-     * 判断是否为图片文件
-     */
-    private fun isImageFile(file: SmbFileInfo): Boolean {
-        if (file.isDirectory) return false
-        val extension = file.fileName.substringAfterLast('.', "").lowercase()
-        return extension in listOf("jpg", "jpeg", "png", "gif", "bmp", "webp")
-    }
-    
-    /**
-     * 判断是否为视频文件
-     */
-    private fun isVideoFile(file: SmbFileInfo): Boolean {
-        if (file.isDirectory) return false
-        val extension = file.fileName.substringAfterLast('.', "").lowercase()
-        return extension in listOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "m4v")
-    }
-
-    /**
-     * 判断是否为音频文件
-     */
-    private fun isAudioFile(file: SmbFileInfo): Boolean {
-        if (file.isDirectory) return false
-        val extension = file.fileName.substringAfterLast('.', "").lowercase()
-        return extension in listOf("mp3", "wav", "flac", "aac", "ogg", "m4a", "wma", "opus")
-    }
-    
-    /**
-     * 判断是否为文本文件
-     */
-    private fun isTextFile(file: SmbFileInfo): Boolean {
-        if (file.isDirectory) return false
-        val extension = file.fileName.substringAfterLast('.', "").lowercase()
-        return extension in listOf("txt", "log", "xml", "json", "md", "csv", "html", "htm", "css", "js", "java", "kt", "py", "c", "cpp", "h", "sh", "bat", "ini", "cfg", "conf", "yaml", "yml", "properties")
-    }
-    
-    /**
-     * 判断是否为Office文档
-     */
-    private fun isOfficeFile(file: SmbFileInfo): Boolean {
-        if (file.isDirectory) return false
-        val extension = file.fileName.substringAfterLast('.', "").lowercase()
-        return extension in listOf("doc", "docx", "xls", "xlsx", "ppt", "pptx")
-    }
-    
-    /**
-     * 切换FAB菜单的显示状态
-     */
-    private fun toggleFabMenu() {
-        if (isFabMenuOpen) {
-            closeFabMenu()
-        } else {
-            openFabMenu()
-        }
-    }
-    
-    /**
-     * 打开FAB菜单
-     */
-    private fun openFabMenu() {
-        isFabMenuOpen = true
-        binding.fabCreateFolder.isVisible = true
-        binding.fabUploadFile.isVisible = true
-        
-        // 动画效果
-        binding.fabMenu.animate().rotation(45f).setDuration(200).start()
-        
-        binding.fabCreateFolder.animate()
-            .translationY(-resources.getDimension(R.dimen.fab_margin_1))
-            .alpha(1f)
-            .setDuration(200)
-            .start()
-        
-        binding.fabUploadFile.animate()
-            .translationY(-resources.getDimension(R.dimen.fab_margin_2))
-            .alpha(1f)
-            .setDuration(200)
-            .start()
-    }
-    
-    /**
-     * 关闭FAB菜单
-     */
-    private fun closeFabMenu() {
-        isFabMenuOpen = false
-        
-        // 动画效果
-        binding.fabMenu.animate().rotation(0f).setDuration(200).start()
-        
-        binding.fabCreateFolder.animate()
-            .translationY(0f)
-            .alpha(0f)
-            .setDuration(200)
-            .withEndAction {
-                binding.fabCreateFolder.isVisible = false
-            }
-            .start()
-        
-        binding.fabUploadFile.animate()
-            .translationY(0f)
-            .alpha(0f)
-            .setDuration(200)
-            .withEndAction {
-                binding.fabUploadFile.isVisible = false
-            }
-            .start()
-    }
-    
-    /**
-     * 显示创建文件夹对话框
-     */
-    private fun showCreateFolderDialog() {
-        val user = currentUser
-        if (user == null) {
-            Toast.makeText(requireContext(), "请先选择用户", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        val input = EditText(requireContext()).apply {
-            hint = getString(R.string.folder_name_hint)
-            setPadding(48, 24, 48, 24)
-        }
-        
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle(getString(R.string.create_folder))
-            .setView(input)
-            .setPositiveButton("确定") { _, _ ->
-                val folderName = input.text.toString().trim()
-                if (folderName.isEmpty()) {
-                    Toast.makeText(requireContext(), "请输入文件夹名称", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                
-                if (folderName.contains("/") || folderName.contains("\\")) {
-                    Toast.makeText(requireContext(), "文件夹名称不能包含 / 或 \\ 符号", Toast.LENGTH_SHORT).show()
-                    return@setPositiveButton
-                }
-                
-                createFolder(folderName)
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-    
-    /**
-     * 创建文件夹
-     */
-    private fun createFolder(folderName: String) {
-        val user = currentUser ?: return
-        
-        // 构建完整的远程路径
-        val folderPath = buildRemoteFolderPath(currentPath, folderName)
-        
-        Log.d(TAG, "创建文件夹: folderName=$folderName, currentPath=$currentPath, folderPath=$folderPath")
-        Toast.makeText(requireContext(), "正在创建文件夹...", Toast.LENGTH_SHORT).show()
-        viewModel.createFolder(user.userId, folderPath)
-    }
-    
-    /**
-     * 构建远程文件夹路径
-     */
-    private fun buildRemoteFolderPath(currentPath: String, folderName: String): String {
-        // 确保路径以 / 结尾
-        val normalizedPath = if (currentPath.endsWith("/")) {
-            currentPath
-        } else {
-            "$currentPath/"
-        }
-        
-        // 添加文件夹名称，并确保以 / 结尾（SMB协议目录必须以 / 结尾）
-        return "${normalizedPath}${folderName}/"
-    }
-    
-    /**
-     * 显示上传选项
-     */
-    private fun showUploadOptions() {
-        val user = currentUser
-        if (user == null) {
-            Toast.makeText(requireContext(), "请先选择用户", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        MaterialAlertDialogBuilder(requireContext())
-            .setTitle("上传文件")
-            .setItems(arrayOf("选择单个文件", "选择多个文件")) { _, which ->
-                when (which) {
-                    0 -> openSingleFilePicker()
-                    1 -> openMultiFilePicker()
-                }
-            }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-    
-    /**
-     * 打开单文件选择器
-     */
-    private fun openSingleFilePicker() {
-        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-        }
-        filePickerLauncher.launch(intent)
-    }
-    
-    /**
-     * 打开多文件选择器
-     */
-    private fun openMultiFilePicker() {
-        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            type = "*/*"
-            addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-        }
-        multiFilePickerLauncher.launch(intent)
-    }
-    
-    /**
-     * 上传文件
-     */
-    private fun uploadFileWithUser(uri: Uri, user: SambaUser) {
-        // 检查Fragment和Context是否仍然有效
-        if (!isAdded || context == null) {
-            Log.w(TAG, "Fragment未添加或Context无效，无法上传文件")
-            return
-        }
-        
-        try {
-            val fileName = getFileNameFromUri(uri) ?: "unnamed_file"
-            
-            // 验证URI是否有效
-            val inputStream = try {
-                requireContext().contentResolver.openInputStream(uri)
-            } catch (e: Exception) {
-                if (isAdded && context != null) {
-                    Toast.makeText(requireContext(), "无法访问所选文件: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-                return
-            }
-            
-            // 确保输入流可以正常读取
             try {
-                requireContext().contentResolver.openInputStream(uri).use { stream ->
-                    // 尝试读取一个字节来验证流是否可用
-                    val peekByte = stream?.read()
-                    if (peekByte == -1) {
-                        if (isAdded && context != null) {
-                            Toast.makeText(requireContext(), "所选文件为空或无法读取", Toast.LENGTH_LONG).show()
-                        }
-                        return
-                    }
-                }
-            } catch (e: Exception) {
-                if (isAdded && context != null) {
-                    Toast.makeText(requireContext(), "验证文件时出错: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-                return
-            }
-            
-            if (isAdded && context != null) {
-                Toast.makeText(requireContext(), "正在上传: $fileName", Toast.LENGTH_SHORT).show()
-            }
-            viewModel.uploadFile(user.userId, currentPath, uri, fileName)
-        } catch (e: Exception) {
-            if (isAdded && context != null) {
-                Toast.makeText(requireContext(), "上传失败: ${e.message}", Toast.LENGTH_LONG).show()
-            }
+                clearPicker()
+                val selection = BrowserSelection(user.userId, user.credentialVersion, model.directory.value.path,
+                    files.orEmpty().map { BrowserEntry(it.filePath, it.fileName) })
+                model.saved["picker"] = transfers.store(selection)
+                if (files == null) uploadPicker.launch(arrayOf("*/*"))
+                else treePicker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { clearPicker(); model.feedback.value = e.localizedMessage.orEmpty() }
         }
-    }
-    
-    /**
-     * 上传文件（使用当前选中的用户）
-     */
-    private fun uploadFile(uri: Uri) {
-        val user = currentUser
-        if (user == null) {
-            if (isAdded && context != null) {
-                Toast.makeText(requireContext(), "请先选择用户", Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
-        
-        // 检查Fragment和Context是否仍然有效
-        if (!isAdded || context == null) {
-            Log.w(TAG, "Fragment未添加或Context无效，无法上传文件")
-            return
-        }
-        
-        try {
-            val fileName = getFileNameFromUri(uri) ?: "unnamed_file"
-            
-            // 验证URI是否有效
-            val inputStream = try {
-                requireContext().contentResolver.openInputStream(uri)
-            } catch (e: Exception) {
-                if (isAdded && context != null) {
-                    Toast.makeText(requireContext(), "无法访问所选文件: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-                return
-            }
-            
-            // 确保输入流可以正常读取
-            try {
-                requireContext().contentResolver.openInputStream(uri).use { stream ->
-                    // 尝试读取一个字节来验证流是否可用
-                    val peekByte = stream?.read()
-                    if (peekByte == -1) {
-                        if (isAdded && context != null) {
-                            Toast.makeText(requireContext(), "所选文件为空或无法读取", Toast.LENGTH_LONG).show()
-                        }
-                        return
-                    }
-                }
-            } catch (e: Exception) {
-                if (isAdded && context != null) {
-                    Toast.makeText(requireContext(), "验证文件时出错: ${e.message}", Toast.LENGTH_LONG).show()
-                }
-                return
-            }
-            
-            if (isAdded && context != null) {
-                Toast.makeText(requireContext(), "正在上传: $fileName", Toast.LENGTH_SHORT).show()
-            }
-            viewModel.uploadFile(user.userId, currentPath, uri, fileName)
-        } catch (e: Exception) {
-            if (isAdded && context != null) {
-                Toast.makeText(requireContext(), "上传失败: ${e.message}", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-    
-    /**
-     * 从 URI 获取文件名
-     */
-    private fun getFileNameFromUri(uri: Uri): String? {
-        var fileName: String? = null
-        try {
-            requireContext().contentResolver.query(uri, null, null, null, null)?.use { cursor ->
-                val nameIndex = cursor.getColumnIndexOrThrow(android.provider.OpenableColumns.DISPLAY_NAME)
-                if (cursor.moveToFirst() && nameIndex >= 0) {
-                    fileName = cursor.getString(nameIndex)?.takeIf { it.isNotBlank() }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "获取文件名失败: ${e.message}", e)
-        }
-        
-        return fileName ?: uri.lastPathSegment?.substringAfterLast("/", "unnamed_file")
     }
 
-    /**
-     * 显示或隐藏传输历史记录
-     */
-    private fun showTransferHistory(show: Boolean) {
-        if (show) {
-            binding.layoutTransferHistory.isVisible = true
-            binding.layoutTransferHistory.alpha = 0f
-            binding.layoutTransferHistory.translationY = 100f
-            binding.layoutTransferHistory.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setDuration(300)
-                .start()
-        } else {
-            binding.layoutTransferHistory.animate()
-                .alpha(0f)
-                .translationY(100f)
-                .setDuration(300)
-                .withEndAction {
-                    binding.layoutTransferHistory.isVisible = false
+    private fun clearPicker() {
+        model.saved.remove<String>("picker")?.let(transfers::clear)
+    }
+
+    private fun reviewTransfer(docs: List<Uri>, tree: Uri?) {
+        val token = model.saved.get<String>("picker") ?: return
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                val selection = transfers.read(token)
+                val (dest, rows) = transfers.prepare(selection, docs, tree)
+                val collisions = rows.filter { it.name != it.alternate }
+                fun submit(items: List<TransferDestination>) {
+                    clearPicker()
+                    if (items.isEmpty()) { model.feedback.value = "已跳过全部重名文件"; return }
+                    model.action { transfers.enqueue(selection, items, tree) }
+                    adapter.exitSelectionMode()
                 }
-                .start()
+                val target = if (tree == null) "NAS" else "手机"
+                MaterialAlertDialogBuilder(requireContext()).setTitle("${if (tree == null) "上传" else "下载"} ${rows.size} 项")
+                    .setMessage("目标 $target · $dest\n" + if (collisions.isEmpty()) rows.joinToString("\n") { it.name }
+                        else "以下目标已有同名文件。可保留原件并另存为\n" + collisions.joinToString("\n") { "${it.name} → ${it.alternate}" })
+                    .setNegativeButton("取消") { _, _ -> clearPicker() }.setOnCancelListener { clearPicker() }
+                    .setPositiveButton(if (collisions.isEmpty()) "加入队列" else "按所列名称另存") { _, _ -> submit(rows) }
+                    .apply { if (collisions.isNotEmpty()) setNeutralButton("跳过重名") { _, _ -> submit(rows.filter { it.name == it.alternate }) } }
+                    .show()
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { clearPicker(); model.feedback.value = e.localizedMessage.orEmpty() }
         }
+    }
+
+    override fun onStart() { super.onStart(); model.reconnectIfLoading() }
+    override fun onStop() {
+        thumbnails?.stop()
+        model.releaseListing()
+        super.onStop()
     }
 
     override fun onDestroyView() {
+        thumbnails?.stop()
+        thumbnails = null
+        binding?.files?.adapter = null
+        binding = null
         super.onDestroyView()
-        if (isFabMenuOpen) {
-            closeFabMenu()
-        }
-        _binding = null
-    }
-    
-    companion object {
-        private const val TAG = "FileBrowserFragment"
     }
 }

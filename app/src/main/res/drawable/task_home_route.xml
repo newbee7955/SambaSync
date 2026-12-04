@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="340dp"
+    android:height="168dp"
+    android:viewportWidth="340"
+    android:viewportHeight="168">
+
+    <!-- A light drafting grid sits behind the two devices. -->
+    <path
+        android:strokeColor="@color/task_home_art_grid"
+        android:strokeAlpha="0.24"
+        android:strokeWidth="0.7"
+        android:pathData="M0,24H340 M0,54H340 M0,84H340 M0,114H340 M0,144H340 M20,0V168 M50,0V168 M80,0V168 M110,0V168 M140,0V168 M170,0V168 M200,0V168 M230,0V168 M260,0V168 M290,0V168 M320,0V168" />
+    <path
+        android:strokeColor="@color/task_home_art_grid"
+        android:strokeAlpha="0.85"
+        android:strokeWidth="1.1"
+        android:pathData="M17,24h6 M20,21v6 M107,24h6 M110,21v6 M227,24h6 M230,21v6 M317,24h6 M320,21v6 M17,144h6 M20,141v6 M137,144h6 M140,141v6 M227,144h6 M230,141v6 M317,144h6 M320,141v6" />
+
+    <path
+        android:fillColor="@color/task_home_art_shadow"
+        android:fillAlpha="0.60"
+        android:pathData="M39,137c0,-4 15,-7 35,-8c24,-1 42,1 42,4c0,4 -22,9 -43,9c-19,1 -34,-1 -34,-5z M201,125c0,-5 25,-11 51,-13c25,-2 47,-1 47,3c0,5 -22,12 -49,15c-27,3 -49,1 -49,-5z" />
+
+    <!-- The opposed arrows indicate that the same pair can be used in either direction. -->
+    <path
+        android:strokeColor="@color/task_home_art_accent"
+        android:strokeWidth="2.6"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M111,81h14c7,0 10,-3 14,-10l5,-9c3,-5 7,-7 13,-7h34 M185,49l7,6l-7,6 M193,94h-12c-8,0 -12,3 -16,10l-4,7c-3,5 -7,8 -14,8h-23 M130,113l-7,6l7,6" />
+
+    <group android:pivotX="78" android:pivotY="82" android:rotation="-7">
+        <path
+            android:fillColor="@color/task_home_art_light"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="1.9"
+            android:pathData="M62,28h34q8,0 8,8v89q0,9 -8,9H62q-8,0 -8,-9V36q0,-8 8,-8z" />
+        <path
+            android:fillColor="@color/task_home_art_shell"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="2.2"
+            android:pathData="M58,25h34q8,0 8,8v89q0,9 -8,9H58q-8,0 -8,-9V33q0,-8 8,-8z" />
+        <path
+            android:fillColor="@color/task_home_art_screen"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="1.3"
+            android:pathData="M59,32h8l2,4h12l2,-4h8q3,0 3,4v78q0,4 -3,4H59q-3,0 -3,-4V36q0,-4 3,-4z" />
+        <path
+            android:fillColor="@color/task_home_art_light"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="1.6"
+            android:strokeLineJoin="round"
+            android:pathData="M63,67q0,-2 2,-2h7l4,4h9q2,0 2,2v15q0,2 -2,2H65q-2,0 -2,-2z" />
+        <path
+            android:fillColor="@color/task_home_art_shell"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="1.6"
+            android:strokeLineJoin="round"
+            android:pathData="M66,74h22q2,0 1.5,2l-3,11q-0.3,1.5 -2,1.5H64.5q-1.5,0 -1.2,-1.6l1.2,-11q0.2,-1.9 1.5,-1.9z" />
+        <path
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="2"
+            android:strokeLineCap="round"
+            android:pathData="M68,124h14" />
+    </group>
+
+    <group>
+        <path
+            android:fillColor="@color/task_home_art_light"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="2"
+            android:strokeLineJoin="round"
+            android:pathData="M207,61l16,-14q3,-2 6,-2h55q4,0 4,4v48q0,4 -3,7l-15,14l-5,-2v-48z" />
+        <path
+            android:fillColor="@color/task_home_art_screen"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="1.8"
+            android:strokeLineJoin="round"
+            android:pathData="M207,61l16,-14q3,-2 6,-2h55q1,0 2,1l-18,16z" />
+        <path
+            android:fillColor="@color/task_home_art_shell"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="2.2"
+            android:pathData="M211,60h55q5,0 5,5v49q0,5 -5,5h-55q-7,0 -7,-6V67q0,-7 7,-7z" />
+        <path
+            android:fillColor="@color/task_home_art_screen"
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="1.5"
+            android:pathData="M215,69h45q2.5,0 2.5,2.5v10q0,2.5 -2.5,2.5h-45q-2.5,0 -2.5,-2.5v-10q0,-2.5 2.5,-2.5z M215,89h45q2.5,0 2.5,2.5v10q0,2.5 -2.5,2.5h-45q-2.5,0 -2.5,-2.5v-10q0,-2.5 2.5,-2.5z" />
+        <path
+            android:strokeColor="@color/task_home_art_ink"
+            android:strokeWidth="1.6"
+            android:strokeLineCap="round"
+            android:pathData="M227,76.5h24 M227,96.5h24 M214,111h7 M277,69l5,-4 M277,74l5,-4 M277,79l5,-4" />
+        <path
+            android:fillColor="@color/task_home_art_accent"
+            android:pathData="M218,76.5a2,2 0,1 0,4 0a2,2 0,1 0,-4 0 M218,96.5a2,2 0,1 0,4 0a2,2 0,1 0,-4 0 M258,111a1.8,1.8 0,1 0,3.6 0a1.8,1.8 0,1 0,-3.6 0" />
+    </group>
+</vector>

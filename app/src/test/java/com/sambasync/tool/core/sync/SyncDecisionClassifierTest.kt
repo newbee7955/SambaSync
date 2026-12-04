@@ -7,6 +7,15 @@ import org.junit.Test
 class SyncDecisionClassifierTest {
 
     @Test
+    fun pathOnlySnapshotCannotAuthorizeDeletion() {
+        val decision = SyncDecisionClassifier.classify(
+            SyncDecisionInput(SyncDirection.BIDIRECTIONAL, OneSidedFileLocation.LOCAL_ONLY,
+                deleteSyncEnabled = true, previousLocalExists = true, previousRemoteExists = true)
+        )
+        assertEquals(SyncFileAction.UPLOAD, decision)
+    }
+
+    @Test
     fun bidirectionalLocalOnlyWithoutRemoteSnapshotUploadsNewFile() {
         val action = classify(
             direction = SyncDirection.BIDIRECTIONAL,
@@ -121,7 +130,9 @@ class SyncDecisionClassifierTest {
                 location = location,
                 deleteSyncEnabled = deleteSyncEnabled,
                 previousLocalExists = previousLocalExists,
-                previousRemoteExists = previousRemoteExists
+                previousRemoteExists = previousRemoteExists,
+                verifiedBaselineHash = if (previousLocalExists && previousRemoteExists) "a".repeat(64) else null,
+                observedHash = "a".repeat(64)
             )
         )
     }

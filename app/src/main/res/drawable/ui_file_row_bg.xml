@@ -1,0 +1,6 @@
+<ripple xmlns:android="http://schemas.android.com/apk/res/android" android:color="@color/ui_accent_soft">
+    <item><selector>
+        <item android:state_selected="true" android:drawable="@drawable/ui_tint_bg" />
+        <item android:drawable="@drawable/ui_panel_bg" />
+    </selector></item>
+</ripple>

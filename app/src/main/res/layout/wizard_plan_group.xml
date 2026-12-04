@@ -1,0 +1,8 @@
+<androidx.appcompat.widget.AppCompatButton
+    xmlns:android="http://schemas.android.com/apk/res/android"
+    style="@style/WizardPreference"
+    android:minHeight="72dp"
+    android:maxLines="4"
+    android:ellipsize="end"
+    android:fontFamily="sans-serif-medium"
+    android:textSize="16sp" />

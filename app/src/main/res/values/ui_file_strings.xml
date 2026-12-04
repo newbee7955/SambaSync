@@ -1,0 +1,20 @@
+<resources>
+    <string name="ui_brand">SambaSync</string>
+    <string name="ui_files_title">共享文件</string>
+    <string name="ui_choose_server">切换连接</string>
+    <string name="ui_files_new_title">打开你的 NAS</string>
+    <string name="ui_files_new_help">添加 SMB 连接，即可在手机上浏览、预览和传输共享目录里的文件。</string>
+    <string name="ui_files_empty">这个目录是空的</string>
+    <string name="ui_files_empty_help">可以上传手机里的文件，也可以在目录菜单中新建文件夹。</string>
+    <string name="ui_files_error">暂时无法读取目录</string>
+    <string name="ui_files_loading">正在读取共享目录…</string>
+    <string name="ui_files_retry">重新读取</string>
+    <string name="ui_files_upload">上传文件</string>
+    <string name="ui_files_entries">%1$d 项</string>
+    <string name="ui_files_loaded">已加载 %1$d 项</string>
+    <string name="ui_file_more">%1$s的更多操作</string>
+    <string name="ui_select_cancel">取消选择</string>
+    <string name="ui_files_dir">当前目录</string>
+    <string name="ui_connections_empty">还没有保存的连接</string>
+    <string name="ui_connections_add">添加连接</string>
+</resources>

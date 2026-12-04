@@ -7,7 +7,10 @@ import android.view.ViewGroup
 import android.widget.Toast
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.google.android.material.tabs.TabLayout
 import com.sambasync.tool.databinding.FragmentUploadQueueBinding
@@ -67,104 +70,39 @@ class UploadQueueFragment : Fragment() {
 
         // 清除已完成按钮
         binding.btnClearCompleted.setOnClickListener {
-            viewModel.clearCompleted()
+            MaterialAlertDialogBuilder(requireContext()).setTitle("清除已完成的队列记录？").setMessage("手机和 NAS 上的文件都会保留。")
+                .setNegativeButton("保留记录", null).setPositiveButton("清除记录") { _, _ -> viewModel.clearCompleted() }.show()
         }
 
-        // 下拉刷新
-        binding.swipeRefresh.setOnRefreshListener {
-            viewModel.resetUiState()
-            binding.swipeRefresh.isRefreshing = false
-        }
+        binding.swipeRefresh.isEnabled = false
     }
 
     private fun observeViewModel() {
-        // 观察当前标签页
+        binding.tabLayout.getTabAt(viewModel.currentTab.value)?.select()
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.currentTab.collect { tab ->
-                updateListForTab(tab)
-            }
-        }
-
-        // 观察所有任务
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.allTasks.collect { tasks ->
-                if (viewModel.currentTab.value == 0) {
-                    uploadTaskAdapter.submitList(tasks)
-                    updateEmptyView(tasks.isEmpty())
-                }
-            }
-        }
-
-        // 观察正在上传的任务
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.uploadingTasks.collect { tasks ->
-                if (viewModel.currentTab.value == 1) {
-                    uploadTaskAdapter.submitList(tasks)
-                    updateEmptyView(tasks.isEmpty())
-                }
-            }
-        }
-
-        // 观察等待中的任务
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.pendingTasks.collect { tasks ->
-                if (viewModel.currentTab.value == 2) {
-                    uploadTaskAdapter.submitList(tasks)
-                    updateEmptyView(tasks.isEmpty())
-                }
-            }
-        }
-
-        // 观察已完成的任务
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.completedTasks.collect { tasks ->
-                if (viewModel.currentTab.value == 3) {
-                    uploadTaskAdapter.submitList(tasks)
-                    updateEmptyView(tasks.isEmpty())
-                }
-            }
-        }
-
-        // 观察失败的任务
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.failedTasks.collect { tasks ->
-                if (viewModel.currentTab.value == 4) {
-                    uploadTaskAdapter.submitList(tasks)
-                    updateEmptyView(tasks.isEmpty())
-                }
-            }
-        }
-
-        // 观察 UI 状态
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.uiState.collect { state ->
-                when (state) {
-                    is UploadQueueViewModel.UiState.Success -> {
-                        Toast.makeText(requireContext(), state.message, Toast.LENGTH_SHORT).show()
-                        viewModel.resetUiState()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.visibleTasks.collect { tasks ->
+                        uploadTaskAdapter.submitList(tasks)
+                        updateEmptyView(tasks.isEmpty())
+                        binding.btnClearCompleted.visibility = if (tasks.any { it.status == com.sambasync.tool.data.model.UploadStatus.SUCCESS }) View.VISIBLE else View.GONE
+                        binding.swipeRefresh.isRefreshing = false
                     }
-                    is UploadQueueViewModel.UiState.Error -> {
-                        Toast.makeText(requireContext(), state.message, Toast.LENGTH_SHORT).show()
-                        viewModel.resetUiState()
+                }
+                launch {
+                    viewModel.uiState.collect { state ->
+                        val message = when (state) {
+                            is UploadQueueViewModel.UiState.Success -> state.message
+                            is UploadQueueViewModel.UiState.Error -> state.message
+                            UploadQueueViewModel.UiState.Idle -> null
+                        }
+                        if (message != null) {
+                            Toast.makeText(requireContext(), message, Toast.LENGTH_SHORT).show()
+                            viewModel.resetUiState()
+                        }
                     }
-                    else -> {}
                 }
             }
-        }
-    }
-
-    private fun updateListForTab(tab: Int) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            val tasks = when (tab) {
-                0 -> viewModel.allTasks.value
-                1 -> viewModel.uploadingTasks.value
-                2 -> viewModel.pendingTasks.value
-                3 -> viewModel.completedTasks.value
-                4 -> viewModel.failedTasks.value
-                else -> emptyList()
-            }
-            uploadTaskAdapter.submitList(tasks)
-            updateEmptyView(tasks.isEmpty())
         }
     }
 

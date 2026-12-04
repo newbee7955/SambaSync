@@ -1,111 +1,78 @@
 # 快速测试指南
 
-## 修复内容
-已修复 `SyncWorker` 构造函数异常，在 `AndroidManifest.xml` 中添加了 `tools:node="remove"` 以禁用 WorkManager 的默认初始化。
+以下步骤用于安卓模拟器和专用 SMB 测试共享。准备一个空的共享子目录，再在手机测试目录放入一个已知内容的小文件。把它的修改日期设在任务创建时间之前，可以同时验证首次扫描会发现旧文件。
 
-## 测试步骤
+## 编译并覆盖安装
 
-### 1. 重新编译安装（PowerShell）
-
-```powershell
-# 清理项目
-.\gradlew clean
-
-# 编译 Debug 版本
-.\gradlew assembleDebug
-
-# 卸载旧版本
-adb uninstall com.sambasync.tool
-
-# 安装新版本
-adb install app\build\outputs\apk\debug\app-debug.apk
-```
-
-### 2. 测试手动同步
-
-1. 打开应用
-2. 切换到"任务管理"Tab
-3. 点击已创建的同步任务右侧菜单
-4. 选择"立即运行"
-5. 观察是否有错误提示
-
-**预期结果**: 
-- 显示"已启动同步任务: xxx"
-- 切换到"同步监控"Tab 能看到运行中的任务
-- 不再出现 `Could not instantiate` 错误
-
-### 3. 查看日志
+在 PowerShell 中查看已连接设备，选择本次测试的模拟器。覆盖安装需要与现有应用使用相同签名，这样可以验证原有任务、目录授权和历史。
 
 ```powershell
-# 实时查看相关日志
-adb logcat -c  # 清空日志
-adb logcat | Select-String "SyncWorker|WorkManager|Hilt|TaskManagement"
+.\gradlew.bat --dependency-verification=strict :app:assembleDebug :app:testDebugUnitTest
+adb devices
+$qaSerial = Read-Host '输入测试模拟器的序列号'
+adb -s $qaSerial install -r app\build\outputs\apk\debug\app-debug.apk
 ```
 
-**正确的日志输出示例**:
-```
-TaskManagement: 启动同步任务: taskId=xxx, workId=xxx
-SyncWorker: 开始执行同步...
-SyncEngine: 扫描本地文件...
-```
+### 手机上提示签名不一致
 
-**错误的日志（修复前）**:
-```
-WM-WorkerWrapper: Could not instantiate com.sambasync.tool.worker.SyncWorker
-WM-WorkerWrapper: java.lang.NoSuchMethodException: ...
-```
-
-### 4. 测试定时同步（可选）
-
-1. 创建新的同步任务
-2. 选择触发模式为"定时触发"
-3. 点击"配置定时计划"
-4. 设置为"每天"，时间设置为当前时间后2分钟
-5. 勾选约束条件（可选）
-6. 保存任务
-7. 等待2分钟，观察任务是否自动执行
-
-**预期结果**:
-- 任务按时自动触发
-- 在"同步监控"中能看到执行记录
-
-### 5. 验证 WorkManager 状态
+保留已安装的 SambaSync，安装独立内测包。桌面上会多一个“SambaSync 内测”。这个版本的包名为 `com.sambasync.tool.qa`，首次打开需要重新添加连接、选择本地目录。旧版继续保有自己的任务、账号和历史。要直接覆盖旧版并沿用这些数据，需要使用与旧版兼容的签名。
 
 ```powershell
-# 查看 WorkManager 任务状态
-adb shell dumpsys jobscheduler | Select-String "sambasync"
+.\gradlew.bat --dependency-verification=strict :app:assembleQaStandalone
+adb -s $qaSerial install -r app\build\outputs\apk\qaStandalone\app-qaStandalone.apk
 ```
 
-应该能看到已调度的任务信息。
+### 测试 NAS 连接时提示“未能验证共享及 SMB 签名”
 
-## 常见问题
+1.1.0 会误判一类 NAS：服务器支持签名，允许每个客户端自行要求签名。1.1.1 会核验当前 SMB 会话的签名。用同签名更新包覆盖安装后，打开“连接”，在原有连接上点“测试连接”并选择“读取共享并验证签名”。看到“共享可读，SMB 签名已协商”即表示本次只读检查通过。
 
-### Q1: 仍然报 NoSuchMethodException
-**A**: 确保已卸载旧版本应用，重新安装新版本。有时仅覆盖安装无法更新配置。
+## 文件列表缩略图
 
-### Q2: 找不到 app-debug.apk
-**A**: 检查路径是否正确，应该在 `app/build/outputs/apk/debug/` 目录下。
+1. 在专用测试共享放入超过一屏的图片、一个可播放的视频和一个文本文件。在子目录放一张与上级图片同名、内容明显不同的图片。
+2. 打开“文件”，停在首屏。在 Samba 的读取审计中核对发生内容读取的文件名，应只包含屏幕上可见的图片和视频。缓慢向下滚动，应看到新出现的媒体行开始加载。文本文件保留类型图标。
+3. 在限速连接下，等到大图发出第一次读取就返回上级，再重复一次并进入另一子目录。查看连续的读取记录，旧图已发出的分块可以收尾，随后应停止读取。核对子目录中同名图片的画面。
 
-### Q3: 定时任务没有执行
-**A**: 检查：
-- 任务是否已启用
-- 约束条件是否满足（如设置了仅WiFi，但当前使用移动网络）
-- 设备是否开启了电池优化（建议关闭应用的电池优化）
+## 查看同步速度与进度
 
-### Q4: 同步监控中看不到进度
-**A**: 这是正常的，当前版本 `SyncEngine.executeSync()` 可能还未完全实现进度推送逻辑。但任务应该能够执行，检查历史记录中的同步结果。
+打开“活动”，点进一条正在传输的运行。运行明细会显示当前文件、已传大小、预计总大小、整体百分比及最近约 3 秒的平均速度。每秒最多更新一次。速度按应用实际新写入的文件内容计算，扫描、哈希校验和已核对的续传部分不计速。
 
-## 成功标志
+1. 在专用测试共享和模拟器之间各上传、下载一个大文件。传输期间观察单个文件和整体进度多次变化。再用一个小文件和一个大文件一起测试，小文件完成后，整体百分比应只增加对应的字节占比。
+2. 在大文件传输尚未结束时按 Home，查看系统同步通知中的进度和速度，再从通知点回同一条运行。锁屏通知不会显示当前文件名或目录。
+3. 文件内容传完后，明细会切换为校验。此时不再显示传输速度，整体进度在校验完成前最高为 99%。成功数和“已提交”字节只在目标通过校验后增加。
+4. 总大小还未确定时，界面显示正在统计。仅有跳过、删除或空文件时不显示虚构的百分比。重试、取消或结束后，核对上一个文件的速度不会残留。
 
-✅ 点击"立即运行"后，显示"已启动同步任务"
-✅ logcat 不再出现 `NoSuchMethodException`
-✅ "同步监控"Tab 的历史记录中有执行记录
-✅ 定时任务能够按计划自动执行
+## 手动同步
 
-## 下一步
+1. 进入“同步”，新建任务，选择“手机 → NAS”。
+2. 新增或选择测试连接，用系统目录选择器授权手机测试目录，再选择目标共享子目录。
+3. 打开“预览变更”，核对上传方向、文件名及数量。选择“保存任务”时，共享端应仍为空。再次打开任务预览，选择“保存并执行”。
+4. 在“活动”打开这一条运行，核对成功文件数、已提交字节数以及两端文件的 SHA-256。再次预览和执行，相同的文件应显示跳过，已提交字节为 0。
 
-如果测试通过，可以继续完善：
-1. 实现 `SyncEngine.executeSync()` 的完整逻辑
-2. 添加进度推送到"同步监控"Tab
-3. 实现文件冲突处理逻辑
-4. 完善错误处理和重试机制
+遇到同名差异或删除时，在清单里查看目标端和文件名后逐项选择。部分失败的运行可在“活动”里只重试失败项，并保留原记录。
+
+### 从运行查看所属任务
+
+在“运行明细”点“查看所属任务”。页面应显示当前保存的任务名称、连接、手机目录和 NAS 目录。用返回键应回到原运行，只有点“编辑任务”才进入向导。可以分别用同名任务、改过名的任务、等待处理的运行和已删除任务的历史复核，避免按显示名称误选。
+
+### 实测按 Home 后的同步
+
+使用专用安卓模拟器和限速的本地测试共享。在调试包上用 `LocalSyncIntegrationTest#releaseSmokeFixture` 的 `qaReleaseFixture=prepare`、`qaReleaseBackground=true` 准备一个 4 MiB 文件。保留输出的 `qa_release_file`、`qa_source_bytes`、`qa_source_sha256`。覆盖安装同签名的非调试发布包，保留原任务。执行器运行时无需让测试进程保持活动。
+
+1. 在测试共享所在主机运行 `python tools/verify_background_home.py observe --share <专用共享的本地目录> --events <新的事件文件> --stop <停止标记文件>`。标记文件启动时应不存在。该工具只记录测试暂存文件的大小和最终测试文件的摘要。
+2. 在开发机运行 `python tools/verify_background_home.py exercise --serial <模拟器序列号> --avd <该模拟器名称> --adb <adb路径> --events <同一事件文件> --name <测试文件名> --size 4194304 --sha256 <源摘要> --output <结果JSON>`。工具从预览页执行任务，服务端收到部分文件后按 Home，检查桌面仍在前台、同步服务在运行，并等待远端文件继续增长和完成校验。
+3. 保持在桌面直到收到完成通知，点通知核对同一条运行。覆盖安装回同签名调试包，用 `qaReleaseFixture=verify` 回读共享文件和运行回执，再用 `qaReleaseFixture=cleanup` 清理测试数据，最后创建停止标记文件结束观察。
+
+这项检查覆盖用户正常切到桌面的情况。强行停止应用、设备重启和厂商长时间待机是不同的测试场景。
+
+## 定时同步与暂停写入
+
+1. 编辑测试任务，设置运行时间和网络、充电等条件，然后保存任务。确认任务已启用，并在设置里开启定时执行。
+2. 到达预定时间后，在“活动”查看运行原因、状态和最终结果。若系统限制精确闹钟或运行条件未满足，核对页面上的提示和设备的实际条件。
+3. 在右上角“设置”中开启“仅扫描和预览”，关闭定时执行和删除。再次预览，核对两端文件。恢复手动写入后可继续验证传输。
+
+## 排查与发布包回归
+
+- 目录授权失效时，在任务中重新选择原目录。覆盖升级和迁移检查应保留现有数据。
+- 看到 `Could not instantiate ...SyncWorker` 或 `NoSuchMethodException` 时，核对当前包、Hilt 的 Worker 工厂和 WorkManager 初始化。调试日志可按测试设备和进程筛选。
+- 查看某次同步的结果时，从“活动”或通知进入同一次运行的明细。任务已排队后，还需核对文件结果和最终内容。
+- 压缩发布包还需实际启动、连接共享并执行 Worker。算法设备检查、覆盖恢复、校验值和已有测试结果见[实施与验收记录](openspec/changes/harden-sync-and-redesign-workflows/verification.md)。

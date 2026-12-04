@@ -1,6 +1,7 @@
 package com.sambasync.tool.data.model
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import java.util.UUID
 
@@ -8,7 +9,7 @@ import java.util.UUID
  * 同步文件明细数据模型
  * 记录每次同步任务中每个文件的详细信息
  */
-@Entity(tableName = "sync_file_details")
+@Entity(tableName = "sync_file_details", indices = [Index("syncLogId", "startTime", "detailId")])
 data class SyncFileDetail(
     @PrimaryKey
     val detailId: String = UUID.randomUUID().toString(),

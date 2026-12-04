@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="task_home_art_paper">#E4F4EC</color>
+    <color name="task_home_art_grid">#A4CDB8</color>
+    <color name="task_home_art_ink">#204C40</color>
+    <color name="task_home_art_shell">#F6FCF6</color>
+    <color name="task_home_art_shadow">#A4C9B6</color>
+    <color name="task_home_art_screen">#C4E6D2</color>
+    <color name="task_home_art_accent">#277E60</color>
+    <color name="task_home_art_light">#7CC69F</color>
+</resources>

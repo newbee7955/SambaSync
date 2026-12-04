@@ -1,192 +1,199 @@
 package com.sambasync.tool.ui
 
-import android.content.ContentValues.TAG
 import android.content.Intent
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.provider.Settings
-import android.util.Log
-import android.widget.Toast
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
+import android.view.MenuItem
+import androidx.core.view.isVisible
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
-import com.google.android.material.bottomnavigation.BottomNavigationView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import com.sambasync.tool.SambaSyncApplication
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.sambasync.tool.R
-import com.sambasync.tool.core.permission.PermissionManager
 import com.sambasync.tool.databinding.ActivityMainBinding
 import com.sambasync.tool.ui.files.FileBrowserFragment
+import com.sambasync.tool.ui.monitor.SyncDetailActivity
 import com.sambasync.tool.ui.monitor.SyncMonitorFragment
 import com.sambasync.tool.ui.settings.SettingsFragment
 import com.sambasync.tool.ui.tasks.TaskManagementFragment
+import com.sambasync.tool.ui.upload.UploadQueueFragment
 import com.sambasync.tool.ui.users.UserConfigFragment
 import dagger.hilt.android.AndroidEntryPoint
-import java.io.File
-import javax.inject.Inject
 
-/**
- * 主Activity - 使用Bottom Navigation实现5个Tab切换
- */
 @AndroidEntryPoint
 class MainActivity : AppCompatActivity() {
-
     private lateinit var binding: ActivityMainBinding
-
-    @Inject
-    lateinit var permissionManager: PermissionManager
-
-    // 权限请求启动器
-    private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { permissions ->
-        val allGranted = permissions.entries.all { it.value }
-        if (!allGranted) {
-            // 如果有权限被拒绝，且是必需权限，可以给予提示
-            val deniedPermissions = permissions.filter { !it.value }.keys
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                deniedPermissions.contains(android.Manifest.permission.POST_NOTIFICATIONS)) {
-                Toast.makeText(this, "通知权限被拒绝，您将无法看到同步进度", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
+    private var tab = R.id.nav_tasks
+    private val stacks = mutableMapOf<Int, ArrayList<String>>()
+    private var checked = false
+    private var attached = false
+    private var checking: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-
-        setupBottomNavigation()
-        
-        // 默认显示任务管理Fragment
-        if (savedInstanceState == null) {
-            loadFragment(TaskManagementFragment())
+        val restored = supportFragmentManager.fragments.filter { it.id == R.id.nav_host_fragment }
+        if (restored.isNotEmpty()) {
+            val transaction = supportFragmentManager.beginTransaction()
+            restored.forEach { transaction.setMaxLifecycle(it, Lifecycle.State.CREATED) }
+            transaction.commitNow()
         }
-
-        // 检查并请求权限
-        checkAndRequestPermissions()
-    }
-
-    /**
-     * 检查并请求必要权限
-     */
-    private fun checkAndRequestPermissions() {
-        // 1. 处理存储权限 (Android 11+ 特殊处理)
-        if (!hasAllFilesPermission()) {
-            showPermissionRationaleDialog(
-                PermissionManager.PermissionType.STORAGE,
-                "应用需要访问所有文件的权限来执行同步操作。请在接下来的设置页面中开启。"
-            ) {
-                requestAllFilesPermission()
-            }
-            return
+        tab = savedInstanceState?.getInt("section", R.id.nav_tasks) ?: R.id.nav_tasks
+        for ((id, root) in listOf(R.id.nav_tasks to "tasks", R.id.nav_files to "files", R.id.nav_monitor to "activity")) {
+            stacks[id] = savedInstanceState?.getStringArrayList("stack$id") ?: arrayListOf(root)
         }
-
-        // 2. 处理通知权限 (Android 13+ 运行时权限)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (!permissionManager.hasNotificationPermission()) {
-                val permission = permissionManager.getNotificationPermission()!!
-                if (shouldShowRequestPermissionRationale(permission)) {
-                    showPermissionRationaleDialog(
-                        PermissionManager.PermissionType.NOTIFICATION,
-                        permissionManager.getPermissionRationale(PermissionManager.PermissionType.NOTIFICATION)
-                    ) {
-                        requestPermissionLauncher.launch(arrayOf(permission))
-                    }
-                } else {
-                    requestPermissionLauncher.launch(arrayOf(permission))
+        binding.bottomNavigation.selectedItemId = tab
+        binding.bottomNavigation.setOnItemSelectedListener {
+            if (!checked) return@setOnItemSelectedListener false
+            tab = it.itemId
+            showCurrent()
+            true
+        }
+        binding.toolbar.menu.apply {
+            add(0, 1, 0, R.string.connections).setIcon(R.drawable.ui_ic_server)
+                .setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+            add(0, 2, 1, R.string.workflow_settings)
+            add(0, 3, 2, R.string.upload_queue)
+        }
+        binding.toolbar.setOnMenuItemClickListener {
+            openPage(when (it.itemId) { 1 -> "connections"; 2 -> "settings"; else -> "queue" })
+            true
+        }
+        binding.toolbar.setNavigationOnClickListener { onBackPressedDispatcher.onBackPressed() }
+        binding.storageRetry.setOnClickListener { checkStorage() }
+        binding.storageSettings.setOnClickListener {
+            val settings = Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS)
+            if (settings.resolveActivity(packageManager) != null) startActivity(settings) else startActivity(Intent(Settings.ACTION_SETTINGS))
+        }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (!checked) { finish(); return }
+                val stack = stacks.getValue(tab)
+                val current = supportFragmentManager.findFragmentByTag(tag(stack.last()))
+                when {
+                    current is FileBrowserFragment && current.handleBack() -> Unit
+                    stack.size > 1 -> { stack.removeAt(stack.lastIndex); showCurrent() }
+                    tab != R.id.nav_tasks -> binding.bottomNavigation.selectedItemId = R.id.nav_tasks
+                    else -> finish()
                 }
             }
-        }
+        })
+        checkStorage()
     }
 
-    /**
-     * 显示权限说明对话框
-     */
-    private fun showPermissionRationaleDialog(
-        type: PermissionManager.PermissionType,
-        message: String,
-        onConfirm: () -> Unit
-    ) {
-        AlertDialog.Builder(this)
-            .setTitle("需要权限")
-            .setMessage(message)
-            .setPositiveButton("去开启") { _, _ -> onConfirm() }
-            .setNegativeButton("取消", null)
-            .show()
-    }
-
-    fun hasAllFilesPermission(): Boolean {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                Environment.isExternalStorageManager()
-    }
-
-    fun requestAllFilesPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val intent = Intent(
-                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:$packageName")
-                )
-                startActivity(intent)
-            } catch (e: Exception) {
-                val intent =
-                    Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                startActivity(intent)
+    private fun checkStorage() {
+        if (checking?.isActive == true) return
+        binding.toolbar.isVisible = false
+        binding.storageRetry.isVisible = false
+        binding.storageSettings.isVisible = false
+        binding.storageTitle.setText(R.string.open_storage)
+        binding.storageMessage.text = ""
+        checking = lifecycleScope.launch {
+            checked = (application as SambaSyncApplication).checkStorage().isSuccess
+            binding.storagePanel.isVisible = !checked
+            binding.toolbar.isVisible = checked
+            binding.bottomNavigation.isVisible = checked
+            binding.navDivider.isVisible = checked
+            binding.navHostFragment.isVisible = checked
+            if (checked) openWhenReady() else {
+                binding.storageTitle.setText(R.string.storage_unavailable)
+                binding.storageMessage.setText(R.string.storage_recovery_help)
+                binding.storageRetry.isVisible = true
+                binding.storageSettings.isVisible = true
             }
         }
     }
 
+    private fun openWhenReady() {
+        if (!checked || supportFragmentManager.isStateSaved || !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        if (!attached) { attached = true; showCurrent() }
+        routeRun(intent)
+    }
 
-    /**
-     * 设置底部导航栏
-     */
-    private fun setupBottomNavigation() {
-        binding.bottomNavigation.setOnItemSelectedListener { item ->
-            when (item.itemId) {
-                R.id.nav_tasks -> {
-                    loadFragment(TaskManagementFragment())
-                    true
-                }
-                R.id.nav_users -> {
-                    loadFragment(UserConfigFragment())
-                    true
-                }
-                R.id.nav_files -> {
-                    loadFragment(FileBrowserFragment())
-                    true
-                }
-                R.id.nav_monitor -> {
-                    loadFragment(SyncMonitorFragment())
-                    true
-                }
-                R.id.nav_settings -> {
-                    loadFragment(SettingsFragment())
-                    true
-                }
-                else -> false
+    override fun onPostResume() {
+        super.onPostResume()
+        openWhenReady()
+    }
+
+    fun openPage(page: String) {
+        if (!checked) return
+        val stack = stacks.getValue(tab)
+        if (stack.last() != page) stack.add(page)
+        showCurrent()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        openWhenReady()
+    }
+
+    private fun routeRun(intent: Intent) {
+        if (intent.getBooleanExtra("open_transfer_queue", false)) {
+            intent.removeExtra("open_transfer_queue")
+            binding.bottomNavigation.selectedItemId = R.id.nav_files
+            openPage("queue")
+        }
+        val id = intent.getStringExtra(SyncDetailActivity.EXTRA_SYNC_LOG_ID) ?: return
+        intent.removeExtra(SyncDetailActivity.EXTRA_SYNC_LOG_ID)
+        stacks[R.id.nav_monitor] = arrayListOf("activity")
+        binding.bottomNavigation.selectedItemId = R.id.nav_monitor
+        startActivity(SyncDetailActivity.intent(this, id))
+    }
+
+    private fun tag(page: String) = "$tab/$page"
+
+    private fun showCurrent() {
+        val stack = stacks.getValue(tab)
+        val page = stack.last()
+        val key = tag(page)
+        val manager = supportFragmentManager
+        val transaction = manager.beginTransaction().setReorderingAllowed(true)
+        for (fragment in manager.fragments) {
+            if (fragment.id == R.id.nav_host_fragment && fragment.tag != key && !fragment.isHidden) {
+                transaction.hide(fragment).setMaxLifecycle(fragment, Lifecycle.State.CREATED)
             }
+        }
+        val existing = manager.findFragmentByTag(key)
+        val fragment = existing ?: when (page) {
+            "files" -> FileBrowserFragment()
+            "activity" -> SyncMonitorFragment()
+            "settings" -> SettingsFragment()
+            "connections" -> UserConfigFragment()
+            "queue" -> UploadQueueFragment()
+            else -> TaskManagementFragment()
+        }
+        if (existing == null) transaction.add(R.id.nav_host_fragment, fragment, key) else transaction.show(fragment)
+        transaction.setMaxLifecycle(fragment, Lifecycle.State.RESUMED).setPrimaryNavigationFragment(fragment).commitNow()
+        val topLevel = stack.size == 1
+        binding.toolbar.title = getString(when (page) {
+            "settings" -> R.string.workflow_settings
+            "connections" -> R.string.connections
+            "queue" -> R.string.upload_queue
+            else -> R.string.ui_brand
+        })
+        binding.toolbar.menu.findItem(1).isVisible = page != "connections"
+        binding.toolbar.menu.findItem(2).isVisible = page != "settings"
+        binding.toolbar.menu.findItem(3).isVisible = page != "queue"
+        if (topLevel) {
+            binding.toolbar.navigationIcon = null
+            binding.toolbar.navigationContentDescription = null
+            binding.toolbar.setLogo(R.drawable.ui_brand_mark)
+        } else {
+            binding.toolbar.logo = null
+            binding.toolbar.setNavigationIcon(R.drawable.ic_back)
+            binding.toolbar.setNavigationContentDescription(R.string.back_up)
         }
     }
 
-    /**
-     * 加载Fragment
-     */
-    private fun loadFragment(fragment: Fragment) {
-        // 检查当前是否已经是该 Fragment
-        val currentFragment = supportFragmentManager.findFragmentById(R.id.nav_host_fragment)
-        if (currentFragment != null && currentFragment::class == fragment::class) {
-            return
-        }
-
-        supportFragmentManager.beginTransaction()
-            .setCustomAnimations(
-                R.anim.fade_in,
-                R.anim.fade_out
-            )
-            .replace(R.id.nav_host_fragment, fragment)
-            .commit()
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("section", tab)
+        stacks.forEach { (id, stack) -> outState.putStringArrayList("stack$id", stack) }
     }
 }

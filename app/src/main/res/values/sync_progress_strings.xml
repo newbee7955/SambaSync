@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="transfer_cancelling">正在取消同步</string>
+    <string name="transfer_overall">总传输进度</string>
+    <string name="transfer_overall_percentage">总传输进度 %1$s</string>
+    <string name="transfer_bytes">已传 %1$s / %2$s</string>
+    <string name="transfer_bytes_committed">已提交 %1$s / %2$s</string>
+    <string name="transfer_planned_size">计划传输 %1$s</string>
+    <string name="transfer_bytes_unknown">已传 %1$s · 总量未知</string>
+    <string name="transfer_committed_unknown">已提交 %1$s · 总量未知</string>
+    <string name="transfer_counting">正在统计传输总量</string>
+    <string name="transfer_total_pending">传输总量待确认</string>
+    <string name="transfer_no_bytes">无需传输数据</string>
+    <string name="transfer_files_processed">已处理 %1$d / %2$d 项</string>
+    <string name="transfer_current_file">当前文件　%1$s</string>
+    <string name="transfer_current_unnamed">当前文件</string>
+    <string name="transfer_file_fraction">%1$s / %2$s · %3$s</string>
+    <string name="transfer_file_sizes">%1$s / %2$s</string>
+    <string name="transfer_file_size_unknown">已传 %1$s · 文件大小未知</string>
+    <string name="transfer_file_expected">文件大小 %1$s</string>
+    <string name="transfer_rate">实时速度　%1$s</string>
+    <string name="transfer_measuring">测量中</string>
+    <string name="transfer_preparing">正在扫描和比较文件</string>
+    <string name="transfer_preparing_file">正在准备传输文件</string>
+    <string name="transfer_copying">正在传输</string>
+    <string name="transfer_stalled">暂未传输新数据</string>
+    <string name="transfer_verifying">正在校验文件</string>
+    <string name="transfer_processing">正在处理文件</string>
+    <string name="transfer_awaiting_update">等待读取实时进度</string>
+    <string name="transfer_file_percentage">当前文件 %1$s</string>
+    <string name="transfer_parts">%1$s · %2$s</string>
+</resources>

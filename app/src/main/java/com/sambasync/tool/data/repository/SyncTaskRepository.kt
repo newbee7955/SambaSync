@@ -6,6 +6,9 @@ import com.sambasync.tool.data.model.SyncStatus
 import kotlinx.coroutines.flow.Flow
 import javax.inject.Inject
 import javax.inject.Singleton
+import androidx.room.withTransaction
+import com.sambasync.tool.data.local.AppDatabase
+import com.sambasync.tool.core.sync.TaskPublicationFence
 
 /**
  * 同步任务仓库
@@ -13,7 +16,8 @@ import javax.inject.Singleton
  */
 @Singleton
 class SyncTaskRepository @Inject constructor(
-    private val syncTaskDao: SyncTaskDao
+    private val syncTaskDao: SyncTaskDao,
+    private val db: AppDatabase
 ) {
     
     /**
@@ -33,6 +37,8 @@ class SyncTaskRepository @Inject constructor(
     suspend fun getTaskById(taskId: String): SyncTask? {
         return syncTaskDao.getTaskById(taskId)
     }
+
+    fun observeTask(taskId: String) = syncTaskDao.observeTask(taskId)
     
     /**
      * 根据用户ID获取任务列表
@@ -50,7 +56,11 @@ class SyncTaskRepository @Inject constructor(
                 createTime = System.currentTimeMillis(),
                 updateTime = System.currentTimeMillis()
             )
-            syncTaskDao.insertTask(taskWithTimestamp)
+            db.withTransaction {
+                val existing = syncTaskDao.getTaskById(task.taskId)
+                if (existing == null) syncTaskDao.insertTask(taskWithTimestamp)
+                else require(existing.samePlanAs(task) && existing.taskName == task.taskName) { "同一任务已保存，请重新打开" }
+            }
             Result.success(task.taskId)
         } catch (e: Exception) {
             Result.failure(e)
@@ -62,8 +72,18 @@ class SyncTaskRepository @Inject constructor(
      */
     suspend fun updateTask(task: SyncTask): Result<Unit> {
         return try {
-            val updatedTask = task.copy(updateTime = System.currentTimeMillis())
-            syncTaskDao.updateTask(updatedTask)
+            TaskPublicationFence.protect(task.taskId) {
+                db.withTransaction {
+                    val old = requireNotNull(syncTaskDao.getTaskById(task.taskId)) { "该任务已被移除" }
+                    require(old.configRevision == task.configRevision) { "任务已在其他页面修改，请重新打开" }
+                    syncTaskDao.updateTask(task.copy(
+                        configRevision = if (old.samePlanAs(task)) old.configRevision else old.configRevision + 1,
+                        lastSyncStatus = old.lastSyncStatus, lastSyncTime = old.lastSyncTime,
+                        lastAttemptAt = old.lastAttemptAt, lastSuccessfulSyncAt = old.lastSuccessfulSyncAt,
+                        createTime = old.createTime, updateTime = System.currentTimeMillis()
+                    ))
+                }
+            }
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -75,7 +95,7 @@ class SyncTaskRepository @Inject constructor(
      */
     suspend fun deleteTask(task: SyncTask): Result<Unit> {
         return try {
-            syncTaskDao.deleteTask(task)
+            removeConfiguration(task.taskId)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
@@ -87,13 +107,21 @@ class SyncTaskRepository @Inject constructor(
      */
     suspend fun deleteTaskById(taskId: String): Result<Unit> {
         return try {
-            syncTaskDao.deleteTaskById(taskId)
+            removeConfiguration(taskId)
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
         }
     }
     
+    private suspend fun removeConfiguration(id: String) = TaskPublicationFence.protect(id) {
+        db.withTransaction {
+            syncTaskDao.deleteTaskById(id)
+            db.runDao().clearBaseline(id)
+            db.fileSnapshotDao().deleteByTaskId(id)
+        }
+    }
+
     /**
      * 更新任务同步状态
      */
@@ -134,13 +162,7 @@ class SyncTaskRepository @Inject constructor(
      */
     suspend fun setTaskEnabled(taskId: String, enabled: Boolean): Result<Unit> {
         return try {
-            val task = syncTaskDao.getTaskById(taskId)
-            if (task != null) {
-                val updatedTask = task.copy(
-                    isEnabled = enabled,
-                    updateTime = System.currentTimeMillis()
-                )
-                syncTaskDao.updateTask(updatedTask)
+            if (TaskPublicationFence.protect(taskId) { syncTaskDao.setEnabled(taskId, enabled, System.currentTimeMillis()) } == 1) {
                 Result.success(Unit)
             } else {
                 Result.failure(Exception("Task not found"))
@@ -150,3 +172,10 @@ class SyncTaskRepository @Inject constructor(
         }
     }
 }
+
+internal fun SyncTask.samePlanAs(other: SyncTask): Boolean =
+    associatedUserId == other.associatedUserId && (localTreeUri ?: localFolderPath) == (other.localTreeUri ?: other.localFolderPath) &&
+        remoteFolderPath == other.remoteFolderPath && syncDirection == other.syncDirection &&
+        compareStrategy == other.compareStrategy && conflictStrategy == other.conflictStrategy &&
+        deleteSyncEnabled == other.deleteSyncEnabled && incrementalSyncEnabled == other.incrementalSyncEnabled &&
+        fileFilterRules == other.fileFilterRules

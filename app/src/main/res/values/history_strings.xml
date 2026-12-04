@@ -1,0 +1,22 @@
+<resources>
+    <string name="history_activity_title">同步活动</string>
+    <string name="history_all_runs">全部 %1$d</string>
+    <string name="history_attention_runs">需关注 %1$d</string>
+    <string name="history_no_runs">暂无同步活动</string>
+    <string name="history_no_attention">没有需关注的运行</string>
+    <string name="history_attention_hint">待处理、失败和部分成功的运行都会列在这里。</string>
+    <string name="history_show_all">查看全部活动</string>
+    <string name="history_counts">成功 %1$d · 失败 %2$d · 跳过 %3$d · 冲突 %4$d</string>
+    <string name="history_committed">已提交 %1$s（%2$d 字节）</string>
+    <string name="history_size_short">已提交 %1$s</string>
+    <string name="history_review">核对待选择文件（%1$d）</string>
+    <string name="history_information">运行信息</string>
+    <string name="history_previous_run">查看重试前的运行</string>
+    <string name="history_previous_page">上一页</string>
+    <string name="history_next_page">下一页</string>
+    <string name="history_page_range">第 %1$d–%2$d 项，共 %3$d 项</string>
+    <string name="history_file_count">%1$d 项</string>
+    <string name="history_no_files">当前没有文件明细</string>
+    <string name="history_no_changes">核对完成，没有文件变更</string>
+    <string name="history_not_found">找不到本次运行</string>
+</resources>

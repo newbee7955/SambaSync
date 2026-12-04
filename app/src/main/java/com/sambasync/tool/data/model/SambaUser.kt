@@ -47,7 +47,9 @@ data class SambaUser(
     val createTime: Long = System.currentTimeMillis(),
     
     /** 更新时间戳 */
-    val updateTime: Long = System.currentTimeMillis()
+    val updateTime: Long = System.currentTimeMillis(),
+    @androidx.room.ColumnInfo(defaultValue = "0") val requireEncryption: Boolean = false,
+    @androidx.room.ColumnInfo(defaultValue = "0") val credentialVersion: Long = 0
 )
 
 /**
@@ -59,10 +61,11 @@ data class SambaUserExport(
     val serverAddress: String,
     val serverPort: Int,
     val loginAccount: String?,
-    val password: String = "[ENCRYPTED]",  // 占位符
+    @Transient val password: String = "[ENCRYPTED]",
     val isAnonymous: Boolean,
     val defaultSharePath: String?,
-    val isEnabled: Boolean
+    val isEnabled: Boolean,
+    val requireEncryption: Boolean = false
 )
 
 /**

@@ -59,6 +59,11 @@ class SyncFileDetailRepository @Inject constructor(
     fun getDetailsBySyncLogId(syncLogId: String): Flow<List<SyncFileDetail>> {
         return syncFileDetailDao.getDetailsBySyncLogId(syncLogId)
     }
+
+    fun observeDetailPage(id: String, limit: Int, offset: Int) =
+        syncFileDetailDao.observeDetailPage(id, limit, offset)
+
+    fun observeDetailCount(id: String) = syncFileDetailDao.observeDetailCount(id)
     
     /**
      * 根据任务ID获取文件明细

@@ -49,6 +49,30 @@ class NotificationHelper @Inject constructor(
     /**
      * 创建通知渠道（Android 8.0+）
      */
+    fun runNotification(runId: String, taskName: String, message: String, percent: Int?, channel: String = CHANNEL_ID_SYNC): Notification {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            data = android.net.Uri.Builder().scheme("sambasync").authority("run").appendPath(runId).build()
+            putExtra("sync_log_id", runId)
+        }
+        val open = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return NotificationCompat.Builder(context, channel).setSmallIcon(R.drawable.ic_tasks)
+            .setContentTitle(taskName).setContentText(message).setContentIntent(open)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setOnlyAlertOnce(true).setOngoing(percent != null)
+            .setAutoCancel(percent == null).apply { if (percent != null) setProgress(100, percent.coerceAtLeast(0), percent < 0) }.build()
+    }
+
+    fun showRunResult(log: com.sambasync.tool.data.model.SyncLog) {
+        val channel = when (log.status) {
+            com.sambasync.tool.data.model.SyncLogStatus.SUCCESS -> CHANNEL_ID_COMPLETE
+            com.sambasync.tool.data.model.SyncLogStatus.WAITING -> CHANNEL_ID_CONFLICT
+            else -> CHANNEL_ID_ERROR
+        }
+        val message = "${log.detailMessage.orEmpty()} · 成功 ${log.successFiles}，失败 ${log.failedFiles}，跳过 ${log.skippedFiles}"
+        context.getSystemService(NotificationManager::class.java).notify(log.logId, 1,
+            runNotification(log.logId, log.taskName, message, null, channel))
+    }
+
     private fun createNotificationChannels() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             // 同步进度通知渠道

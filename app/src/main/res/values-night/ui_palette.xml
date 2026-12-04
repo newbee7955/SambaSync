@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ui_canvas">#101B18</color>
+    <color name="ui_panel">#192824</color>
+    <color name="ui_panel_muted">#21352E</color>
+    <color name="ui_text">#E7F2EC</color>
+    <color name="ui_text_muted">#ADC1B6</color>
+    <color name="ui_accent">#80DCB9</color>
+    <color name="ui_accent_soft">#254C3D</color>
+    <color name="ui_on_accent">#083B2C</color>
+    <color name="ui_border">#385248</color>
+    <color name="ui_warning">#F2C574</color>
+    <color name="ui_danger">#FFADB2</color>
+    <color name="ui_success">#86DCAB</color>
+    <color name="ui_hero">#1F4538</color>
+    <color name="ui_on_hero">#F1FBF5</color>
+    <color name="ui_hero_muted">#C0DACC</color>
+    <color name="ui_disabled">#2C3C35</color>
+    <color name="ui_disabled_text">#9FB2A7</color>
+    <color name="ui_error_soft">#49292C</color>
+    <color name="ui_warn_soft">#423825</color>
+    <color name="ui_on_soft">#ACEDD0</color>
+    <color name="ui_rule">#30463C</color>
+    <bool name="ui_light_system_bars">false</bool>
+</resources>

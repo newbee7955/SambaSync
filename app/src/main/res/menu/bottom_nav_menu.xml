@@ -1,27 +1,5 @@
-<?xml version="1.0" encoding="utf-8"?>
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:id="@+id/nav_tasks"
-        android:icon="@drawable/ic_tasks"
-        android:title="@string/nav_tasks" />
-    
-    <item
-        android:id="@+id/nav_users"
-        android:icon="@drawable/ic_users"
-        android:title="@string/nav_users" />
-    
-    <item
-        android:id="@+id/nav_files"
-        android:icon="@drawable/ic_files"
-        android:title="@string/nav_files" />
-    
-    <item
-        android:id="@+id/nav_monitor"
-        android:icon="@drawable/ic_monitor"
-        android:title="@string/nav_monitor" />
-    
-    <item
-        android:id="@+id/nav_settings"
-        android:icon="@drawable/ic_settings"
-        android:title="@string/nav_settings" />
+    <item android:id="@+id/nav_tasks" android:icon="@drawable/ui_nav_sync" android:title="@string/sync_home" />
+    <item android:id="@+id/nav_files" android:icon="@drawable/ui_nav_folder" android:title="@string/files_home" />
+    <item android:id="@+id/nav_monitor" android:icon="@drawable/ui_nav_activity" android:title="@string/activity_home" />
 </menu>

@@ -1,257 +1,373 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<androidx.constraintlayout.widget.ConstraintLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true">
+    android:background="@color/ui_canvas"
+    android:focusableInTouchMode="true">
 
-    <com.google.android.material.appbar.AppBarLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbar"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:minHeight="?attr/actionBarSize"
+        android:background="@color/ui_canvas"
+        app:layout_constraintTop_toTopOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:navigationIcon="@drawable/ic_back"
+        app:navigationIconTint="@color/ui_text"
+        app:navigationContentDescription="@string/back_up"
+        app:titleTextColor="@color/ui_text">
 
-        <com.google.android.material.appbar.MaterialToolbar
-            android:id="@+id/toolbar"
-            android:layout_width="match_parent"
-            android:layout_height="?attr/actionBarSize"
-            app:title="新建任务"
-            app:navigationIcon="@drawable/ic_back" />
+        <TextView
+            android:id="@+id/stepLabel"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end|center_vertical"
+            android:layout_marginEnd="16dp"
+            android:textColor="@color/ui_accent"
+            android:fontFamily="sans-serif-medium"
+            android:textSize="13sp" />
+    </com.google.android.material.appbar.MaterialToolbar>
 
-    </com.google.android.material.appbar.AppBarLayout>
-
-    <androidx.core.widget.NestedScrollView
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        app:layout_behavior="@string/appbar_scrolling_view_behavior"
-        android:fillViewport="true">
+    <ScrollView
+        android:id="@+id/scroll"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:fillViewport="true"
+        android:scrollbarStyle="outsideOverlay"
+        app:layout_constraintTop_toBottomOf="@id/toolbar"
+        app:layout_constraintBottom_toTopOf="@id/actionDock"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintWidth_max="640dp">
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="16dp">
+            android:paddingHorizontal="20dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="24dp">
 
-            <!-- 任务名称 -->
-            <com.google.android.material.textfield.TextInputLayout
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:hint="任务名称"
-                style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                android:layout_marginBottom="16dp">
-                <com.google.android.material.textfield.TextInputEditText
-                    android:id="@+id/etTaskName"
+                android:importantForAccessibility="noHideDescendants"
+                android:orientation="horizontal">
+
+                <LinearLayout style="@style/WizardStepSegment">
+                    <View android:id="@+id/directionBar" style="@style/WizardStepBar" />
+                    <TextView android:id="@+id/directionStep" style="@style/WizardStepName" android:text="@string/wizard_step_direction_label" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/WizardStepSegment"
+                    android:layout_marginHorizontal="8dp">
+                    <View android:id="@+id/foldersBar" style="@style/WizardStepBar" />
+                    <TextView android:id="@+id/foldersStep" style="@style/WizardStepName" android:text="@string/wizard_step_folders_label" />
+                </LinearLayout>
+
+                <LinearLayout style="@style/WizardStepSegment">
+                    <View android:id="@+id/previewBar" style="@style/WizardStepBar" />
+                    <TextView android:id="@+id/previewStep" style="@style/WizardStepName" android:text="@string/wizard_step_preview_label" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/heading"
+                style="@style/WizardHeading"
+                android:layout_marginTop="16dp"
+                android:layout_marginBottom="16dp" />
+
+            <LinearLayout
+                android:id="@+id/feedback"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="14dp"
+                android:paddingVertical="10dp"
+                android:background="@drawable/wizard_panel"
+                android:visibility="gone">
+
+                <ProgressBar
+                    android:id="@+id/progress"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
+                    android:layout_marginEnd="10dp"
+                    android:indeterminateTint="@color/ui_accent"
+                    android:visibility="gone" />
+                <TextView
+                    android:id="@+id/status"
+                    style="@style/WorkflowText"
+                    android:layout_width="0dp"
+                    android:layout_weight="1"
+                    android:accessibilityLiveRegion="polite" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/stepDirection"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <RadioGroup
+                    android:id="@+id/directions"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:maxLines="1"
-                    android:inputType="text" />
-            </com.google.android.material.textfield.TextInputLayout>
+                    android:orientation="vertical">
 
-            <!-- 用户选择 -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Samba用户"
-                android:textSize="14sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:layout_marginBottom="8dp" />
-            
-            <Spinner
-                android:id="@+id/spinnerUser"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:spinnerMode="dropdown"
-                android:layout_marginBottom="16dp" />
+                    <RadioButton
+                        android:id="@+id/backup"
+                        style="@style/WizardDirectionChoice"
+                        android:drawableStart="@drawable/wizard_icon_backup"
+                        android:text="@string/direction_backup" />
+                    <RadioButton
+                        android:id="@+id/download"
+                        style="@style/WizardDirectionChoice"
+                        android:layout_marginTop="8dp"
+                        android:drawableStart="@drawable/wizard_icon_download"
+                        android:text="@string/direction_download" />
+                    <RadioButton
+                        android:id="@+id/both"
+                        style="@style/WizardDirectionChoice"
+                        android:layout_marginTop="8dp"
+                        android:drawableStart="@drawable/wizard_icon_both"
+                        android:text="@string/direction_both" />
+                </RadioGroup>
 
-            <!-- 本地文件夹 -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="本地文件夹"
-                android:textSize="14sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:layout_marginBottom="8dp" />
-            
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginBottom="16dp">
-                
-                <com.google.android.material.textfield.TextInputLayout
-                    android:layout_width="0dp"
+                <TextView
+                    style="@style/WizardSectionLabel"
+                    android:labelFor="@id/name"
+                    android:text="@string/wizard_task_name_optional" />
+                <androidx.appcompat.widget.AppCompatEditText
+                    android:id="@+id/name"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                    android:layout_marginEnd="8dp">
-                    <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etLocalFolder"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:maxLines="1"
-                        android:ellipsize="end"
-                        android:focusable="false"
-                        android:clickable="true" />
-                </com.google.android.material.textfield.TextInputLayout>
-
-                <Button
-                    android:id="@+id/btnSelectLocalFolder"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="选择"
-                    android:minWidth="80dp"
-                    style="@style/Widget.Material3.Button.OutlinedButton" />
+                    android:minHeight="52dp"
+                    android:paddingHorizontal="14dp"
+                    android:paddingVertical="10dp"
+                    android:background="@drawable/wizard_input"
+                    android:hint="@string/wizard_default_name_hint"
+                    android:inputType="textCapSentences"
+                    android:maxLines="3"
+                    android:imeOptions="actionDone|flagNoExtractUi"
+                    android:textSize="16sp"
+                    android:textColor="@color/ui_text"
+                    android:textColorHint="@color/ui_text_muted" />
             </LinearLayout>
 
-            <!-- 远程文件夹 -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="远程文件夹路径"
-                android:textSize="14sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:layout_marginBottom="8dp" />
-            
             <LinearLayout
+                android:id="@+id/stepRoots"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:gravity="center_vertical"
-                android:layout_marginBottom="16dp">
-                
-                <com.google.android.material.textfield.TextInputLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                    android:layout_marginEnd="8dp">
-                    <com.google.android.material.textfield.TextInputEditText
-                        android:id="@+id/etRemoteFolder"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <LinearLayout style="@style/WizardPanel">
+                    <LinearLayout android:id="@+id/connection" style="@style/WizardFieldAction">
+                        <ImageView style="@style/WizardFieldIcon" android:src="@drawable/wizard_icon_server" />
+                        <LinearLayout style="@style/WizardFieldColumn" android:importantForAccessibility="noHideDescendants">
+                            <TextView android:id="@+id/serverLabel" style="@style/WizardFieldCaption" android:text="@string/connection_field" />
+                            <TextView android:id="@+id/connectionName" style="@style/WizardFieldValue" android:text="@string/choose_connection" />
+                        </LinearLayout>
+                        <ImageView style="@style/WizardChevron" />
+                    </LinearLayout>
+
+                    <LinearLayout
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:maxLines="1"
-                        android:ellipsize="end"
-                        android:focusable="false"
-                        android:clickable="true" />
-                </com.google.android.material.textfield.TextInputLayout>
+                        android:paddingHorizontal="8dp"
+                        android:orientation="horizontal">
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/addConnection"
+                            style="@style/WizardInlineButton"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:text="@string/new_connection"
+                            app:icon="@drawable/ic_add"
+                            app:iconGravity="textStart" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/testConnection"
+                            style="@style/WizardInlineButton"
+                            android:layout_width="0dp"
+                            android:layout_weight="1"
+                            android:text="@string/test_read" />
+                    </LinearLayout>
 
-                <Button
-                    android:id="@+id/btnSelectRemoteFolder"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="浏览"
-                    android:minWidth="80dp"
-                    style="@style/Widget.Material3.Button.OutlinedButton" />
+                    <View style="@style/WizardRule" />
+                    <LinearLayout
+                        android:id="@+id/folderFields"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
+
+                        <LinearLayout android:id="@+id/pickLocal" style="@style/WizardFieldAction">
+                            <ImageView style="@style/WizardFieldIcon" android:src="@drawable/wizard_icon_phone" />
+                            <LinearLayout style="@style/WizardFieldColumn" android:importantForAccessibility="noHideDescendants">
+                                <TextView android:id="@+id/localLabel" style="@style/WizardFieldCaption" android:text="@string/local_folder_label" />
+                                <TextView android:id="@+id/localName" style="@style/WizardFieldValue" android:text="@string/no_phone" />
+                            </LinearLayout>
+                            <ImageView style="@style/WizardChevron" />
+                        </LinearLayout>
+                        <View style="@style/WizardRule" />
+                        <LinearLayout android:id="@+id/pickRemote" style="@style/WizardFieldAction">
+                            <ImageView style="@style/WizardFieldIcon" android:src="@drawable/wizard_icon_folder" />
+                            <LinearLayout style="@style/WizardFieldColumn" android:importantForAccessibility="noHideDescendants">
+                                <TextView android:id="@+id/remoteLabel" style="@style/WizardFieldCaption" android:text="@string/remote_folder_label" />
+                                <TextView android:id="@+id/remoteName" style="@style/WizardFieldValue" android:text="@string/no_nas" />
+                            </LinearLayout>
+                            <ImageView style="@style/WizardChevron" />
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout style="@style/WizardPanel" android:layout_marginTop="16dp">
+                    <androidx.appcompat.widget.AppCompatButton
+                        android:id="@+id/toggleRules"
+                        style="@style/WizardPreference"
+                        android:drawableStart="@drawable/wizard_icon_sliders"
+                        android:drawableEnd="@drawable/wizard_icon_expand"
+                        android:text="@string/advanced_options" />
+
+                    <LinearLayout
+                        android:id="@+id/rules"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:visibility="gone">
+                        <View style="@style/WizardRule" />
+                        <androidx.appcompat.widget.AppCompatButton android:id="@+id/compare" style="@style/WizardPreference" />
+                        <View style="@style/WizardRule" />
+                        <androidx.appcompat.widget.AppCompatButton android:id="@+id/conflict" style="@style/WizardPreference" />
+                        <View style="@style/WizardRule" />
+                        <com.google.android.material.checkbox.MaterialCheckBox
+                            android:id="@+id/deletes" style="@style/WizardCheck" android:text="@string/allow_deletes" />
+                        <com.google.android.material.checkbox.MaterialCheckBox
+                            android:id="@+id/incremental" style="@style/WizardCheck" android:text="@string/incremental_sync" />
+                        <View style="@style/WizardRule" />
+                        <androidx.appcompat.widget.AppCompatButton android:id="@+id/trigger" style="@style/WizardPreference" />
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/schedule" style="@style/WizardInlineButton"
+                            android:layout_width="match_parent"
+                            android:text="@string/configure_schedule" />
+                    </LinearLayout>
+                </LinearLayout>
             </LinearLayout>
 
-            <!-- 同步方向 -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="同步方向"
-                android:textSize="14sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:layout_marginBottom="8dp" />
-            
-            <Spinner
-                android:id="@+id/spinnerDirection"
+            <LinearLayout
+                android:id="@+id/stepPreview"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:spinnerMode="dropdown"
-                android:layout_marginBottom="16dp" />
+                android:orientation="vertical"
+                android:visibility="gone">
 
-            <!-- 冲突策略 -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="冲突处理策略"
-                android:textSize="14sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:layout_marginBottom="8dp" />
-            
-            <Spinner
-                android:id="@+id/spinnerConflictStrategy"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:spinnerMode="dropdown"
-                android:layout_marginBottom="16dp" />
+                <LinearLayout style="@style/WizardPanel">
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical"
+                        android:paddingHorizontal="14dp"
+                        android:paddingVertical="12dp"
+                        android:background="@color/ui_accent_soft">
+                        <TextView android:id="@+id/rootsSummary" style="@style/WizardFieldValue" android:layout_marginTop="0dp" />
+                        <TextView android:id="@+id/previewRoute" style="@style/WizardFieldCaption"
+                            android:layout_marginTop="2dp" android:textColor="@color/ui_accent" />
+                    </LinearLayout>
 
-            <!-- 文件比对策略 -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="文件比对策略"
-                android:textSize="14sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:layout_marginBottom="8dp" />
-            
-            <Spinner
-                android:id="@+id/spinnerCompareStrategy"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:spinnerMode="dropdown"
-                android:layout_marginBottom="16dp" />
+                    <LinearLayout
+                        android:id="@+id/previewEndpoints"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="vertical">
 
-            <!-- 开关选项 -->
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switchDeleteSync"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="同步删除操作"
-                android:minHeight="48dp"
-                android:layout_marginBottom="8dp" />
+                        <LinearLayout android:id="@+id/previewLocalRow" style="@style/WizardFieldRow">
+                            <ImageView style="@style/WizardFieldIcon" android:src="@drawable/wizard_icon_phone" />
+                            <LinearLayout style="@style/WizardFieldColumn">
+                                <TextView android:id="@+id/previewLocalLabel" style="@style/WizardFieldCaption" />
+                                <TextView android:id="@+id/previewLocalName" style="@style/WizardFieldValue" />
+                            </LinearLayout>
+                        </LinearLayout>
+                        <View style="@style/WizardRule" />
+                        <LinearLayout android:id="@+id/previewRemoteRow" style="@style/WizardFieldRow">
+                            <ImageView style="@style/WizardFieldIcon" android:src="@drawable/wizard_icon_server" />
+                            <LinearLayout style="@style/WizardFieldColumn">
+                                <TextView android:id="@+id/previewRemoteLabel" style="@style/WizardFieldCaption" />
+                                <TextView android:id="@+id/previewRemoteName" style="@style/WizardFieldValue" />
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+                </LinearLayout>
 
-            <com.google.android.material.switchmaterial.SwitchMaterial
-                android:id="@+id/switchIncrementalSync"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="启用增量同步"
-                android:minHeight="48dp"
-                android:checked="true"
-                android:layout_marginBottom="16dp" />
-
-            <!-- 触发模式 -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="触发模式"
-                android:textSize="14sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:layout_marginBottom="8dp" />
-            
-            <Spinner
-                android:id="@+id/spinnerTriggerMode"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:minHeight="48dp"
-                android:spinnerMode="dropdown"
-                android:layout_marginBottom="16dp" />
-
-            <!-- 定时配置按钮（仅定时模式显示） -->
-            <Button
-                android:id="@+id/btnScheduleConfig"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="配置定时计划"
-                android:minHeight="48dp"
-                android:visibility="gone"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_marginBottom="24dp" />
-
-            <!-- 保存按钮 -->
-            <Button
-                android:id="@+id/btnSave"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="@string/save"
-                android:minHeight="56dp"
-                style="@style/Widget.Material3.Button" />
-
+                <TextView android:id="@+id/planSummary" style="@style/WizardSectionLabel" />
+                <LinearLayout
+                    android:id="@+id/planGroups"
+                    style="@style/WizardPanel" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/scan" style="@style/WizardInlineButton"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/refresh_preview"
+                    app:icon="@drawable/wizard_icon_refresh"
+                    app:iconGravity="textStart" />
+            </LinearLayout>
         </LinearLayout>
+    </ScrollView>
 
-    </androidx.core.widget.NestedScrollView>
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/actionDock"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:background="@color/ui_panel"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
 
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
+        <View style="@style/WizardRule" android:layout_width="0dp" app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintStart_toStartOf="parent" app:layout_constraintEnd_toEndOf="parent" />
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="16dp"
+            android:paddingVertical="10dp"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintWidth_max="640dp">
+
+            <androidx.appcompat.widget.AppCompatImageButton
+                android:id="@+id/back"
+                android:layout_width="50dp"
+                android:layout_height="50dp"
+                android:layout_marginEnd="8dp"
+                android:src="@drawable/ic_back"
+                android:tint="@color/ui_text"
+                android:background="@drawable/wizard_panel"
+                android:foreground="?attr/selectableItemBackground"
+                android:contentDescription="@string/previous_step"
+                android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/save" style="@style/WizardDockSecondary"
+                android:text="@string/wizard_save_only"
+                android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/next" style="@style/WizardDockPrimary"
+                android:text="@string/next_step"
+                android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/execute" style="@style/WizardDockPrimary"
+                android:text="@string/save_run"
+                android:visibility="gone" />
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/retrySchedule" style="@style/WizardDockPrimary"
+                android:text="@string/wizard_schedule_retry"
+                android:visibility="gone" />
+        </LinearLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
+</androidx.constraintlayout.widget.ConstraintLayout>

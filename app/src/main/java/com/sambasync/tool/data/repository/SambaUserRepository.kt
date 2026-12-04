@@ -1,22 +1,26 @@
 package com.sambasync.tool.data.repository
 
 import com.google.gson.Gson
-import com.sambasync.tool.core.security.EncryptionService
 import com.sambasync.tool.core.samba.SambaConnectionPool
+import com.sambasync.tool.core.samba.SmbEndpoint
+import com.sambasync.tool.core.samba.sameEndpoint
+import com.sambasync.tool.core.security.EncryptionService
 import com.sambasync.tool.data.local.dao.SambaUserDao
-import com.sambasync.tool.data.model.ConnectionTestResult
-import com.sambasync.tool.data.model.SambaUser
-import com.sambasync.tool.data.model.SambaUserExport
+import com.sambasync.tool.data.model.*
+import jcifs.smb.GuardedSmbHandle
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.DataInputStream
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * Samba用户配置Repository
- * 封装数据访问逻辑，协调本地数据库、加密存储和Samba连接
- */
+internal suspend fun <T> resultOf(action: suspend () -> T): Result<T> = try {
+    Result.success(action())
+} catch (e: CancellationException) { throw e } catch (e: Exception) { Result.failure(e) }
+
 @Singleton
 class SambaUserRepository @Inject constructor(
     private val userDao: SambaUserDao,
@@ -24,202 +28,141 @@ class SambaUserRepository @Inject constructor(
     private val connectionPool: SambaConnectionPool,
     private val gson: Gson
 ) {
-    
-    /**
-     * 获取所有用户配置
-     */
-    fun getAllUsers(): Flow<List<SambaUser>> = userDao.getAllUsers()
-    
-    /**
-     * 获取所有启用的用户配置
-     */
-    fun getEnabledUsers(): Flow<List<SambaUser>> = userDao.getEnabledUsers()
-    
-    /**
-     * 根据ID获取用户配置
-     */
-    suspend fun getUserById(userId: String): SambaUser? = userDao.getUserById(userId)
-    
-    /**
-     * 搜索用户配置
-     */
-    fun searchUsers(keyword: String): Flow<List<SambaUser>> = userDao.searchUsers(keyword)
-    
-    /**
-     * 添加用户配置
-     * @param user 用户配置
-     * @param password 明文密码（如果需要）
-     */
+    fun getAllUsers() = userDao.getAllUsers()
+    fun getEnabledUsers() = userDao.getEnabledUsers()
+    suspend fun getUserById(userId: String) = userDao.getUserById(userId)
+    fun observeUser(userId: String) = userDao.getUserByIdFlow(userId)
+    fun searchUsers(keyword: String) = userDao.searchUsers(keyword)
+
     suspend fun addUser(user: SambaUser, password: String?): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            // 如果不是匿名访问且提供了密码，加密存储密码
-            val userWithPasswordKey = if (!user.isAnonymous && !password.isNullOrBlank()) {
-                val passwordKey = encryptionService.encryptPassword(user.userId, password)
-                user.copy(passwordKey = passwordKey)
-            } else {
-                user.copy(passwordKey = null)
+        resultOf {
+            connectionPool.mutate(user.userId) {
+                check(userDao.getUserById(user.userId) == null) { "连接已存在" }
+                SmbEndpoint.from(user)
+                val key = if (user.isAnonymous || password.isNullOrEmpty()) null
+                    else encryptionService.encryptPassword(user.userId, password)
+                userDao.insertUser(user.copy(passwordKey = key, credentialVersion = 1))
+                user.userId
             }
-            
-            userDao.insertUser(userWithPasswordKey)
-            Result.success(user.userId)
-        } catch (e: Exception) {
-            Result.failure(e)
         }
     }
-    
-    /**
-     * 更新用户配置
-     * @param user 用户配置
-     * @param password 明文密码（如果需要更新）
-     */
+
     suspend fun updateUser(user: SambaUser, password: String? = null): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            // 如果提供了新密码，更新加密密码
-            val userToUpdate = if (!password.isNullOrBlank()) {
-                if (user.passwordKey != null) {
-                    // 更新现有密码
-                    encryptionService.updatePassword(user.passwordKey, password)
-                    user
-                } else {
-                    // 新增密码
-                    val passwordKey = encryptionService.encryptPassword(user.userId, password)
-                    user.copy(passwordKey = passwordKey)
+        resultOf {
+            connectionPool.mutate(user.userId, revoke = { changed: Boolean -> changed }) {
+                val old = userDao.getUserById(user.userId) ?: error("连接已移除")
+                require(old.credentialVersion == user.credentialVersion) { "连接已变更，请重新打开编辑" }
+                SmbEndpoint.from(user)
+                val credentialsChanged = !user.isAnonymous && !password.isNullOrEmpty()
+                val principalChanged = !old.serverAddress.equals(user.serverAddress, true) ||
+                    old.serverPort != user.serverPort || old.loginAccount != user.loginAccount || old.isAnonymous != user.isAnonymous
+                val changed = !old.sameEndpoint(user) || credentialsChanged || old.isEnabled != user.isEnabled
+                val key = when {
+                    user.isAnonymous -> null
+                    credentialsChanged -> encryptionService.encryptPassword(user.userId, password!!)
+                    principalChanged -> null
+                    else -> old.passwordKey
                 }
-            } else {
-                user
+                userDao.updateUser(user.copy(passwordKey = key,
+                    credentialVersion = old.credentialVersion + if (changed) 1L else 0L,
+                    lastTestTime = if (changed) null else old.lastTestTime,
+                    lastTestResult = if (changed) null else old.lastTestResult,
+                    updateTime = System.currentTimeMillis()))
+                if (old.passwordKey != key) old.passwordKey?.let(encryptionService::deletePassword)
+                changed
             }
-            
-            val updatedUser = userToUpdate.copy(updateTime = System.currentTimeMillis())
-            userDao.updateUser(updatedUser)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+            Unit
         }
     }
-    
-    /**
-     * 删除用户配置
-     */
+
     suspend fun deleteUser(user: SambaUser): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            // 删除加密密码
-            user.passwordKey?.let { encryptionService.deletePassword(it) }
-            
-            // 释放连接
-            connectionPool.releaseConnection(user.userId)
-            
-            // 删除数据库记录
-            userDao.deleteUser(user)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        resultOf { connectionPool.mutate(user.userId) {
+            val stored = userDao.getUserById(user.userId) ?: return@mutate
+            userDao.deleteUser(stored)
+            stored.passwordKey?.let(encryptionService::deletePassword)
+            Unit
+        } }
     }
-    
-    /**
-     * 切换用户启用状态
-     */
+
     suspend fun toggleUserEnabled(userId: String, enabled: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
-        try {
-            userDao.toggleUserEnabled(userId, enabled)
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
+        resultOf { connectionPool.mutate(userId) {
+            val old = userDao.getUserById(userId) ?: error("连接已移除")
+            if (old.isEnabled != enabled) userDao.updateUser(old.copy(isEnabled = enabled,
+                credentialVersion = old.credentialVersion + 1, updateTime = System.currentTimeMillis(),
+                lastTestTime = null, lastTestResult = null))
+        } }
+    }
+
+    suspend fun recoverCredentials() = withContext(Dispatchers.IO) {
+        connectionPool.underAccountLock {
+            encryptionService.prune(userDao.getAllUsers().first().mapNotNull { it.passwordKey }.toSet())
         }
     }
-    
-    /**
-     * 测试连接
-     */
-    suspend fun testConnection(user: SambaUser): ConnectionTestResult = withContext(Dispatchers.IO) {
+
+    suspend fun testConnection(user: SambaUser) = probe(user, write = false)
+    suspend fun testWriteAccess(user: SambaUser) = probe(user, write = true)
+
+    private suspend fun probe(user: SambaUser, write: Boolean): ConnectionTestResult = withContext(Dispatchers.IO) {
         try {
-            // 获取密码
-            val password = user.passwordKey?.let { encryptionService.decryptPassword(it) }
-            
-            // 执行测试
-            val result = connectionPool.testConnection(user, password)
-            
-            // 更新测试结果
-            val testTime = System.currentTimeMillis()
-            val testResultMsg = when (result) {
-                is ConnectionTestResult.Success -> result.message
-                is ConnectionTestResult.Failure -> result.error
-            }
-            userDao.updateTestResult(user.userId, testTime, testResultMsg)
-            
-            result
-        } catch (e: Exception) {
-            ConnectionTestResult.Failure("测试失败：${e.message}")
-        }
-    }
-    
-    /**
-     * 获取用户的解密密码
-     */
-    suspend fun getUserPassword(user: SambaUser): String? = withContext(Dispatchers.IO) {
-        user.passwordKey?.let { encryptionService.decryptPassword(it) }
-    }
-    
-    /**
-     * 导出用户配置
-     */
-    suspend fun exportUsers(users: List<SambaUser>): Result<String> = withContext(Dispatchers.IO) {
-        try {
-            val exports = users.map { user ->
-                SambaUserExport(
-                    userAlias = user.userAlias,
-                    serverAddress = user.serverAddress,
-                    serverPort = user.serverPort,
-                    loginAccount = user.loginAccount,
-                    password = "[ENCRYPTED]",  // 不导出真实密码
-                    isAnonymous = user.isAnonymous,
-                    defaultSharePath = user.defaultSharePath,
-                    isEnabled = user.isEnabled
-                )
-            }
-            val json = gson.toJson(exports)
-            Result.success(json)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-    
-    /**
-     * 导入用户配置
-     * @param json JSON字符串
-     * @param passwordProvider 密码提供者（userId -> password）
-     */
-    suspend fun importUsers(json: String, passwordProvider: (String) -> String?): Result<Int> = withContext(Dispatchers.IO) {
-        try {
-            val exports = gson.fromJson(json, Array<SambaUserExport>::class.java).toList()
-            var importCount = 0
-            
-            exports.forEach { export ->
-                val userId = java.util.UUID.randomUUID().toString()
-                val password = if (!export.isAnonymous) {
-                    passwordProvider(userId) ?: ""
-                } else {
-                    null
+            val session = connectionPool.open(user.userId, user.credentialVersion)
+            val message = connectionPool.submit(session) {
+                session.file(session.endpoint.rootUrl).use { root ->
+                    GuardedSmbHandle.existing(root, false, true).use { rootHandle ->
+                        if (rootHandle.index() == 0L) throw SecurityException("无法确认共享根的文件标识")
+                        root.children().use { it.hasNext() }
+                        if (write) {
+                            val nonce = UUID.randomUUID().toString()
+                            val bytes = nonce.encodeToByteArray()
+                            val path = SmbEndpoint.child(session.endpoint.rootUrl, ".sambasync-$nonce.part")
+                            session.file(path).use { temporary ->
+                                GuardedSmbHandle.stage(temporary).use { handle ->
+                                    handle.output().write(bytes)
+                                    val observed = ByteArray(bytes.size)
+                                    DataInputStream(handle.input()).use { input ->
+                                        input.readFully(observed)
+                                        check(input.read() == -1 && bytes.contentEquals(observed)) { "共享写入核验失败" }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
-                
-                val user = SambaUser(
-                    userId = userId,
-                    userAlias = export.userAlias,
-                    serverAddress = export.serverAddress,
-                    serverPort = export.serverPort,
-                    loginAccount = export.loginAccount,
-                    isAnonymous = export.isAnonymous,
-                    defaultSharePath = export.defaultSharePath,
-                    isEnabled = export.isEnabled
-                )
-                
-                addUser(user, password)
-                importCount++
+                if (write) "共享读写已验证，SMB 签名已协商，原生加密未验证" else "共享可读，SMB 签名已协商，原生加密未验证"
             }
-            
-            Result.success(importCount)
-        } catch (e: Exception) {
-            Result.failure(e)
+            connectionPool.submit(session) { userDao.updateTestResult(user.userId, System.currentTimeMillis(), message) }
+            ConnectionTestResult.Success(message)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            val message = if (e is SecurityException) e.message ?: "连接保护验证失败" else "共享访问失败，请检查地址、认证及权限"
+            connectionPool.underAccountLock {
+                if (userDao.getUserById(user.userId)?.credentialVersion == user.credentialVersion)
+                    userDao.updateTestResult(user.userId, System.currentTimeMillis(), message)
+            }
+            ConnectionTestResult.Failure(message)
         }
+    }
+
+    suspend fun getUserPassword(user: SambaUser): String? = withContext(Dispatchers.IO) {
+        connectionPool.underAccountLock {
+            val saved = userDao.getUserById(user.userId) ?: throw SecurityException("连接已移除")
+            if (saved.credentialVersion != user.credentialVersion || !saved.isEnabled) throw SecurityException("连接已变更或停用")
+            saved.passwordKey?.let(encryptionService::decryptPassword)
+        }
+    }
+
+    suspend fun exportUsers(users: List<SambaUser>): Result<String> = resultOf {
+        gson.toJson(users.map { SambaUserExport(it.userAlias, it.serverAddress, it.serverPort, it.loginAccount,
+            isAnonymous = it.isAnonymous, defaultSharePath = it.defaultSharePath, isEnabled = it.isEnabled,
+            requireEncryption = it.requireEncryption) })
+    }
+
+    suspend fun importUsers(json: String, passwordProvider: (String) -> String?): Result<Int> = resultOf {
+        val exports = gson.fromJson(json, Array<SambaUserExport>::class.java)
+        exports.forEach {
+            val user = SambaUser(userAlias = it.userAlias, serverAddress = it.serverAddress, serverPort = it.serverPort,
+                loginAccount = it.loginAccount, isAnonymous = it.isAnonymous, defaultSharePath = it.defaultSharePath,
+                isEnabled = it.isEnabled, requireEncryption = it.requireEncryption)
+            addUser(user, if (user.isAnonymous) null else passwordProvider(user.userId)).getOrThrow()
+        }
+        exports.size
     }
 }

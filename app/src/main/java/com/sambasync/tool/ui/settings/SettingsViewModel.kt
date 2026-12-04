@@ -4,7 +4,11 @@ import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.sambasync.tool.data.repository.LogRepository
-import com.sambasync.tool.data.repository.SyncFileDetailRepository
+import android.net.Uri
+import com.sambasync.tool.core.sync.ScheduleManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.sambasync.tool.data.model.ConflictStrategy
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -21,7 +25,7 @@ import javax.inject.Inject
 class SettingsViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     private val logRepository: LogRepository,
-    private val syncFileDetailRepository: SyncFileDetailRepository
+    private val scheduler: ScheduleManager
 ) : ViewModel() {
 
     private val prefs = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
@@ -160,38 +164,26 @@ class SettingsViewModel @Inject constructor(
     /**
      * 导出日志
      */
-    fun exportLogs(onExport: (String, String) -> Unit) {
+    fun exportDiagnostics(uri: Uri) {
         viewModelScope.launch {
             try {
-                _message.value = "正在导出日志..."
-                
-                // 获取同步日志
-                val syncLogs = logRepository.getAllSyncLogs().first()
-                
-                // 获取文件操作日志
-                val fileOperationLogs = logRepository.getAllFileOperationLogs(500).first()
-                
-                // 获取文件明细
-                val fileDetailsMap = mutableMapOf<String, List<com.sambasync.tool.data.model.SyncFileDetail>>()
-                syncLogs.forEach { log ->
-                    try {
-                        val details = syncFileDetailRepository.getDetailsBySyncLogId(log.logId).first()
-                        if (details.isNotEmpty()) {
-                            fileDetailsMap[log.logId] = details
-                        }
-                    } catch (e: Exception) {
-                        // 忽略获取失败
+                withContext(Dispatchers.IO) {
+                    val records = logRepository.getAllSyncLogs().first()
+                    val stream = context.contentResolver.openOutputStream(uri, "wt") ?: error("所选位置不可写")
+                    stream.bufferedWriter(Charsets.UTF_8).use { writer ->
+                        writer.appendLine("run,status,duration_ms,succeeded,failed,skipped,conflicts,committed_bytes")
+                        records.forEachIndexed { index, log -> writer.appendLine(diagnosticRow(index + 1, log)) }
                     }
                 }
-                
-                // 导出日志文本
-                val logText = logRepository.exportLogsToText(syncLogs, fileOperationLogs, fileDetailsMap)
-                
-                onExport(logText, "samba_sync_logs_${System.currentTimeMillis()}.txt")
-            } catch (e: Exception) {
-                _message.value = "导出失败: ${e.message}"
-            }
+                _message.value = "脱敏诊断已保存至所选位置"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _message.value = "保存失败，请重新选择位置。" }
         }
+    }
+
+    fun setExecutionPolicy(key: String, enabled: Boolean) {
+        prefs.edit().putBoolean(key, enabled).apply()
+        if (key == "scheduled_sync_enabled") scheduler.rescheduleAllTasks()
     }
 
     /**
@@ -201,3 +193,8 @@ class SettingsViewModel @Inject constructor(
         _message.value = null
     }
 }
+
+/** The export writes only typed counts and the status enum. */
+internal fun diagnosticRow(sequence: Int, run: com.sambasync.tool.data.model.SyncLog): String =
+    listOf(sequence, run.status.name, run.duration ?: "", run.successFiles, run.failedFiles, run.skippedFiles,
+        run.conflictCount, run.transferredBytes).joinToString(",")

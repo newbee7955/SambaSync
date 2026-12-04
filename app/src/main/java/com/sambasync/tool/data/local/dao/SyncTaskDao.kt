@@ -13,7 +13,7 @@ interface SyncTaskDao {
     /**
      * 插入任务
      */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertTask(task: SyncTask)
     
     /**
@@ -39,6 +39,9 @@ interface SyncTaskDao {
      */
     @Query("SELECT * FROM sync_tasks WHERE taskId = :taskId")
     suspend fun getTaskById(taskId: String): SyncTask?
+
+    @Query("SELECT * FROM sync_tasks WHERE taskId=:taskId")
+    fun observeTask(taskId: String): Flow<SyncTask?>
     
     /**
      * 获取所有任务（Flow）
@@ -67,8 +70,17 @@ interface SyncTaskDao {
     /**
      * 更新任务状态
      */
-    @Query("UPDATE sync_tasks SET lastSyncStatus = :status, lastSyncTime = :time, updateTime = :updateTime WHERE taskId = :taskId")
+    @Query("UPDATE sync_tasks SET lastSyncStatus = :status, lastAttemptAt = CASE WHEN :status = 'PENDING' THEN :time ELSE lastAttemptAt END, updateTime = :updateTime WHERE taskId = :taskId")
     suspend fun updateTaskStatus(taskId: String, status: String, time: Long, updateTime: Long)
+
+    @Query("UPDATE sync_tasks SET lastSyncStatus = :status, lastSuccessfulSyncAt = CASE WHEN :advance THEN :now ELSE lastSuccessfulSyncAt END WHERE taskId = :taskId")
+    suspend fun finishRun(taskId: String, status: String, advance: Boolean, now: Long)
+
+    @Query("UPDATE sync_tasks SET isEnabled = :enabled, updateTime = :now WHERE taskId = :taskId")
+    suspend fun setEnabled(taskId: String, enabled: Boolean, now: Long): Int
+
+    @Query("UPDATE sync_tasks SET localTreeUri=:uri,localGrantFlags=:flags,configRevision=configRevision+1 WHERE taskId=:id AND localTreeUri IS NULL AND localFolderPath=:old")
+    suspend fun bindLegacy(id: String, old: String, uri: String, flags: Int): Int
     
     /**
      * 获取启用的定时任务

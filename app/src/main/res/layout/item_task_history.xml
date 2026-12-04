@@ -3,65 +3,70 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:layout_margin="8dp"
-    app:cardElevation="2dp"
-    app:cardCornerRadius="8dp">
+    android:layout_marginBottom="10dp"
+    android:minHeight="64dp"
+    android:clickable="true"
+    android:focusable="true"
+    app:cardBackgroundColor="@color/ui_panel"
+    app:cardCornerRadius="16dp"
+    app:cardElevation="0dp"
+    app:strokeColor="@color/ui_border"
+    app:strokeWidth="1dp">
 
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
+        android:gravity="center_vertical"
+        android:importantForAccessibility="noHideDescendants"
+        android:orientation="horizontal"
         android:padding="16dp">
 
-        <!-- 任务名称和状态 -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:paddingBottom="4dp">
+            android:layout_weight="1"
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/tvTaskName"
-                android:layout_width="0dp"
+                android:id="@+id/state"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="任务名称"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                android:drawablePadding="6dp"
+                android:fontFamily="sans-serif-medium"
+                android:textSize="13sp" />
 
             <TextView
-                android:id="@+id/tvStatus"
-                android:layout_width="wrap_content"
+                android:id="@+id/title"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:text="成功"
-                android:textSize="14sp"
-                android:textStyle="bold"
-                android:paddingStart="8dp"
-                android:paddingEnd="8dp"
-                android:paddingTop="4dp"
-                android:paddingBottom="4dp" />
+                android:layout_marginTop="5dp"
+                android:fontFamily="sans-serif-medium"
+                android:textColor="@color/ui_text"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/time"
+                style="@style/WorkflowText"
+                android:layout_marginTop="3dp"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/counts"
+                style="@style/WorkflowText"
+                android:layout_marginTop="10dp"
+                android:textColor="@color/ui_text" />
+
+            <TextView
+                android:id="@+id/transferred"
+                style="@style/WorkflowText"
+                android:layout_marginTop="2dp"
+                android:textSize="13sp" />
         </LinearLayout>
 
-        <!-- 最后同步时间 -->
-        <TextView
-            android:id="@+id/tvLastSync"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="最后同步: 2024-01-01 12:00:00"
-            android:textSize="14sp"
-            android:paddingBottom="4dp"
-            android:textColor="?android:attr/textColorSecondary" />
-
-        <!-- 同步方向 -->
-        <TextView
-            android:id="@+id/tvSyncDirection"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="方向: LOCAL_TO_REMOTE"
-            android:textSize="12sp"
-            android:textColor="?android:attr/textColorSecondary" />
-
+        <ImageView
+            android:layout_width="18dp"
+            android:layout_height="18dp"
+            android:layout_marginStart="8dp"
+            android:src="@drawable/history_chevron" />
     </LinearLayout>
-
 </com.google.android.material.card.MaterialCardView>

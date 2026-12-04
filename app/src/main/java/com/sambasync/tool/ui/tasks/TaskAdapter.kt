@@ -1,122 +1,116 @@
 package com.sambasync.tool.ui.tasks
 
+import android.content.Context
+import android.content.res.ColorStateList
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageButton
-import android.widget.TextView
+import androidx.annotation.ColorRes
+import androidx.annotation.DrawableRes
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.widget.TextViewCompat
 import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import com.sambasync.tool.R
 import com.sambasync.tool.data.model.SyncDirection
-import com.sambasync.tool.data.model.SyncStatus
-import com.sambasync.tool.data.model.SyncTask
-import java.text.SimpleDateFormat
-import java.util.*
+import com.sambasync.tool.data.model.SyncLogStatus
+import com.sambasync.tool.data.model.TriggerMode
+import com.sambasync.tool.databinding.ItemSyncTaskBinding
+import com.sambasync.tool.ui.common.formatWhen
+import com.sambasync.tool.ui.monitor.icon
+import com.sambasync.tool.ui.monitor.statusLabel
 
-/**
- * 同步任务列表适配器
- */
 class TaskAdapter(
-    private val onItemClick: (SyncTask) -> Unit,
-    private val onMenuClick: (SyncTask, View) -> Unit
-) : ListAdapter<SyncTask, TaskAdapter.TaskViewHolder>(TaskDiffCallback()) {
-    
-    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): TaskViewHolder {
-        val view = LayoutInflater.from(parent.context)
-            .inflate(R.layout.item_sync_task, parent, false)
-        return TaskViewHolder(view)
+    private val action: (TaskCard) -> Unit,
+    private val menu: (TaskCard, View) -> Unit
+) : ListAdapter<TaskCard, TaskAdapter.Holder>(object : DiffUtil.ItemCallback<TaskCard>() {
+    override fun areItemsTheSame(a: TaskCard, b: TaskCard) = a.task.taskId == b.task.taskId
+    override fun areContentsTheSame(a: TaskCard, b: TaskCard) = a == b
+}) {
+    class Holder(val binding: ItemSyncTaskBinding) : RecyclerView.ViewHolder(binding.root)
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+        val binding = ItemSyncTaskBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        ViewCompat.setAccessibilityHeading(binding.tvTaskName, true)
+        ViewCompat.setScreenReaderFocusable(binding.firstEndpoint, true)
+        ViewCompat.setScreenReaderFocusable(binding.secondEndpoint, true)
+        return Holder(binding)
     }
-    
-    override fun onBindViewHolder(holder: TaskViewHolder, position: Int) {
-        holder.bind(getItem(position))
-    }
-    
-    inner class TaskViewHolder(itemView: View) : RecyclerView.ViewHolder(itemView) {
-        private val tvTaskName: TextView = itemView.findViewById(R.id.tvTaskName)
-        private val tvStatus: TextView = itemView.findViewById(R.id.tvStatus)
-        private val tvUserAlias: TextView = itemView.findViewById(R.id.tvUserAlias)
-        private val tvDirection: TextView = itemView.findViewById(R.id.tvDirection)
-        private val tvLastSync: TextView = itemView.findViewById(R.id.tvLastSync)
-        private val btnMenu: ImageButton = itemView.findViewById(R.id.btnMenu)
-        
-        private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
-        
-        fun bind(task: SyncTask) {
+
+    override fun onBindViewHolder(holder: Holder, position: Int) {
+        val item = getItem(position)
+        val task = item.task
+        val context = holder.itemView.context
+        with(holder.binding) {
             tvTaskName.text = task.taskName
-            
-            // 设置状态
-            tvStatus.text = getStatusText(task.lastSyncStatus)
-            tvStatus.setBackgroundResource(getStatusBackground(task.lastSyncStatus))
-            
-            // 设置用户别名（这里只显示用户ID，实际应该查询用户别名）
-            tvUserAlias.text = "用户ID: ${task.associatedUserId.take(8)}"
-            
-            // 设置同步方向
-            tvDirection.text = getDirectionText(task.syncDirection)
-            
-            // 设置最后同步时间
-            tvLastSync.text = task.lastSyncTime?.let { time ->
-                if (time > 0) {
-                    "最后同步: ${dateFormat.format(Date(time))}"
-                } else {
-                    "未同步"
-                }
-            } ?: "未同步"
-            
-            // 设置点击事件
-            itemView.setOnClickListener {
-                onItemClick(task)
+            val direction = when (task.syncDirection) {
+                SyncDirection.LOCAL_TO_REMOTE -> R.string.direction_backup
+                SyncDirection.REMOTE_TO_LOCAL -> R.string.direction_download
+                SyncDirection.BIDIRECTIONAL -> R.string.direction_both
             }
-            
-            btnMenu.setOnClickListener {
-                onMenuClick(task, it)
-            }
-        }
-        
-        private fun getStatusText(status: SyncStatus?): String {
-            return when (status) {
-                SyncStatus.SUCCESS -> "同步成功"
-                SyncStatus.FAILED -> "同步失败"
-                SyncStatus.PARTIAL_SUCCESS -> "部分成功"
-                SyncStatus.PENDING -> "待同步"
-                SyncStatus.RUNNING -> "同步中"
-                SyncStatus.CANCELLED -> "已取消"
-                SyncStatus.WAITING_FOR_CONFLICT_RESOLUTION -> "待处理冲突"
-                null -> "未同步"
-            }
-        }
-        
-        private fun getStatusBackground(status: SyncStatus?): Int {
-            return when (status) {
-                SyncStatus.SUCCESS -> R.drawable.bg_status_success
-                SyncStatus.FAILED -> R.drawable.bg_status_error
-                SyncStatus.PARTIAL_SUCCESS -> R.drawable.bg_status_warning
-                SyncStatus.PENDING -> R.drawable.bg_status_neutral
-                SyncStatus.RUNNING -> R.drawable.bg_status_info
-                SyncStatus.CANCELLED -> R.drawable.bg_status_warning
-                SyncStatus.WAITING_FOR_CONFLICT_RESOLUTION -> R.drawable.bg_status_warning
-                null -> R.drawable.bg_status_neutral
-            }
-        }
-        
-        private fun getDirectionText(direction: SyncDirection): String {
-            return when (direction) {
-                SyncDirection.LOCAL_TO_REMOTE -> "→ 本地到远程"
-                SyncDirection.REMOTE_TO_LOCAL -> "← 远程到本地"
-                SyncDirection.BIDIRECTIONAL -> "↔ 双向同步"
-            }
+            val trigger = if (task.triggerMode == TriggerMode.MANUAL) R.string.manual_label else R.string.scheduled_label
+            tvDirection.text = context.getString(
+                R.string.task_home_direction_schedule, context.getString(direction), context.getString(trigger)
+            )
+
+            val phone = Endpoint(R.drawable.task_home_phone, context.getString(R.string.local_folder_label),
+                task.localFolderPath.ifBlank { context.getString(R.string.no_phone) })
+            val nasLabel = item.account?.userAlias?.takeIf { it.isNotBlank() }
+                ?.let { context.getString(R.string.task_home_nas_alias, it) } ?: context.getString(R.string.task_home_nas)
+            val nas = Endpoint(R.drawable.task_home_nas, nasLabel,
+                task.remoteFolderPath.ifBlank { context.getString(R.string.no_nas) })
+            val (first, second) = if (task.syncDirection == SyncDirection.REMOTE_TO_LOCAL) nas to phone else phone to nas
+            firstIcon.setImageResource(first.icon)
+            firstLabel.text = first.label
+            firstPath.text = first.path
+            secondIcon.setImageResource(second.icon)
+            secondLabel.text = second.label
+            secondPath.text = second.path
+
+            val status = item.status(context)
+            tvStatus.text = status.text
+            val statusColor = ContextCompat.getColor(context, status.color)
+            tvStatus.setTextColor(statusColor)
+            tvStatus.setCompoundDrawablesRelativeWithIntrinsicBounds(status.icon, 0, 0, 0)
+            TextViewCompat.setCompoundDrawableTintList(tvStatus, ColorStateList.valueOf(statusColor))
+            tvLastSync.text = context.getString(R.string.task_home_last_success, formatWhen(task.lastSuccessfulSyncAt))
+
+            primary.text = item.action
+            primary.contentDescription = context.getString(R.string.task_home_primary_label, task.taskName, item.action)
+            primary.setOnClickListener { action(item) }
+            btnMenu.contentDescription = context.getString(R.string.task_home_menu_label, task.taskName)
+            btnMenu.setOnClickListener { menu(item, it) }
         }
     }
-    
-    private class TaskDiffCallback : DiffUtil.ItemCallback<SyncTask>() {
-        override fun areItemsTheSame(oldItem: SyncTask, newItem: SyncTask): Boolean {
-            return oldItem.taskId == newItem.taskId
-        }
-        
-        override fun areContentsTheSame(oldItem: SyncTask, newItem: SyncTask): Boolean {
-            return oldItem == newItem
+
+    private data class Endpoint(@DrawableRes val icon: Int, val label: String, val path: String)
+    private data class Status(val text: String, @DrawableRes val icon: Int, @ColorRes val color: Int)
+
+    private fun TaskCard.status(context: Context): Status {
+        fun warning(message: Int) =
+            Status(context.getString(message), R.drawable.ic_workflow_attention, R.color.ui_warning)
+
+        return when {
+            !task.isEnabled -> Status(context.getString(R.string.task_home_stopped), R.drawable.ic_workflow_stop, R.color.ui_text_muted)
+            account?.isEnabled != true -> warning(R.string.task_home_disconnected)
+            !granted -> warning(R.string.task_home_lost_grant)
+            scheduleNeedsRetry -> warning(R.string.task_home_schedule_pending)
+            waiting != null -> Status(waiting, R.drawable.ic_workflow_clock, R.color.ui_warning)
+            log != null -> {
+                val color = when (log.status) {
+                    SyncLogStatus.SUCCESS -> R.color.ui_success
+                    SyncLogStatus.FAILED -> R.color.ui_danger
+                    SyncLogStatus.PARTIAL_SUCCESS, SyncLogStatus.WAITING -> R.color.ui_warning
+                    SyncLogStatus.CANCELLED -> R.color.ui_text_muted
+                    SyncLogStatus.STARTED, SyncLogStatus.RUNNING -> R.color.ui_accent
+                }
+                val label = log.status.statusLabel()
+                val detail = log.detailMessage?.takeIf { active && it.isNotBlank() && it != label }
+                Status(listOfNotNull(label, detail).joinToString(" · "), log.status.icon(), color)
+            }
+            else -> Status(context.getString(R.string.task_home_first_preview), R.drawable.ic_workflow_clock, R.color.ui_text_muted)
         }
     }
 }

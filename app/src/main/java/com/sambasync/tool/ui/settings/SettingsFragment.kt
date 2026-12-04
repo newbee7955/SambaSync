@@ -1,6 +1,12 @@
 package com.sambasync.tool.ui.settings
 
 import android.content.ActivityNotFoundException
+import android.Manifest
+import android.content.Intent
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.view.isVisible
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
@@ -15,8 +21,6 @@ import com.sambasync.tool.core.permission.BatteryOptimizationManager
 import com.sambasync.tool.databinding.FragmentSettingsBinding
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.launch
-import java.io.File
-import java.io.FileWriter
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -24,6 +28,14 @@ class SettingsFragment : Fragment() {
     private var _binding: FragmentSettingsBinding? = null
     private val binding get() = _binding!!
     private val viewModel: SettingsViewModel by viewModels()
+
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        if (uri != null) viewModel.exportDiagnostics(uri)
+    }
+    private val notificationPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) binding.notifyPermission.isVisible = false
+        else Toast.makeText(requireContext(), "可在活动中查看同步进度，通知授权可在系统设置修改。", Toast.LENGTH_LONG).show()
+    }
 
     @Inject
     lateinit var batteryOptimizationManager: BatteryOptimizationManager
@@ -45,6 +57,16 @@ class SettingsFragment : Fragment() {
     }
 
     private fun setupViews() {
+        val prefs = requireContext().getSharedPreferences("app_settings", android.content.Context.MODE_PRIVATE)
+        listOf(Triple(binding.previewOnly, "sync_preview_only", false), Triple(binding.scheduledEnabled, "scheduled_sync_enabled", true),
+            Triple(binding.deletionsEnabled, "sync_deletions_enabled", true)).forEach { (toggle, key, default) ->
+            toggle.isChecked = prefs.getBoolean(key, default)
+            toggle.setOnCheckedChangeListener { _, enabled -> viewModel.setExecutionPolicy(key, enabled) }
+        }
+        binding.notifyPermission.setOnClickListener {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            else startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, requireContext().packageName))
+        }
         binding.switchDefaultDeleteSync.setOnCheckedChangeListener { _, isChecked ->
             viewModel.setDefaultDeleteSync(isChecked)
         }
@@ -78,13 +100,15 @@ class SettingsFragment : Fragment() {
         }
 
         binding.btnCleanLogs.setOnClickListener {
-            viewModel.cleanOldLogs()
+            AlertDialog.Builder(requireContext()).setTitle("清理到期的旧日志？").setMessage("将移除超过保留期限的历史记录。")
+                .setNegativeButton("保留", null).setPositiveButton("清理") { _, _ -> viewModel.cleanOldLogs() }.show()
         }
 
         binding.btnExportLogs.setOnClickListener {
-            viewModel.exportLogs { logText, fileName ->
-                exportLogsToFile(logText, fileName)
-            }
+            AlertDialog.Builder(requireContext()).setTitle(R.string.private_diagnostics).setMessage(R.string.diagnostics_hint)
+                .setNegativeButton("取消", null).setPositiveButton("选择保存位置") { _, _ ->
+                    exportPicker.launch("sambasync-diagnostics.txt")
+                }.show()
         }
 
         binding.btnBatterySettings.setOnClickListener {
@@ -165,20 +189,6 @@ class SettingsFragment : Fragment() {
         }
     }
 
-    private fun exportLogsToFile(logText: String, fileName: String) {
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val file = File(requireContext().getExternalFilesDir(null), fileName)
-                FileWriter(file).use { writer ->
-                    writer.write(logText)
-                }
-                Toast.makeText(requireContext(), "日志已导出至: ${file.absolutePath}", Toast.LENGTH_LONG).show()
-            } catch (e: Exception) {
-                Toast.makeText(requireContext(), "导出失败: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-
     private fun checkBackgroundExecution() {
         val isIgnoring = batteryOptimizationManager.isIgnoringBatteryOptimizations()
         val canScheduleExactAlarms = batteryOptimizationManager.canScheduleExactAlarms()
@@ -242,6 +252,7 @@ class SettingsFragment : Fragment() {
 
     override fun onResume() {
         super.onResume()
+        binding.notifyPermission.isVisible = !androidx.core.app.NotificationManagerCompat.from(requireContext()).areNotificationsEnabled()
         checkBackgroundExecution()
     }
 

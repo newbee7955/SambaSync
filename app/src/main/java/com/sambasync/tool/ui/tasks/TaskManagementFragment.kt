@@ -1,251 +1,186 @@
 package com.sambasync.tool.ui.tasks
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.AnimationUtils
 import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.work.ExistingWorkPolicy
-import androidx.work.OneTimeWorkRequestBuilder
-import androidx.work.WorkManager
-import androidx.work.workDataOf
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.RecyclerView.Adapter.StateRestorationPolicy
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.sambasync.tool.R
-import com.sambasync.tool.data.model.SyncStatus
-import com.sambasync.tool.data.model.SyncTask
-import com.sambasync.tool.data.repository.LogRepository
 import com.sambasync.tool.databinding.FragmentTaskManagementBinding
+import com.sambasync.tool.databinding.TaskHomeHeaderBinding
+import com.sambasync.tool.ui.MainActivity
 import com.sambasync.tool.ui.monitor.SyncDetailActivity
-import com.sambasync.tool.worker.SyncWorker
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
-/**
- * 同步任务管理Fragment
- * 功能：显示任务列表、创建/编辑/删除任务、配置同步规则
- */
 @AndroidEntryPoint
-class TaskManagementFragment : Fragment() {
-
-    private var _binding: FragmentTaskManagementBinding? = null
-    private val binding get() = _binding!!
-    
-    private val viewModel: TaskViewModel by viewModels()
-    private lateinit var taskAdapter: TaskAdapter
-
-    @Inject
-    lateinit var logRepository: LogRepository
-
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View {
-        _binding = FragmentTaskManagementBinding.inflate(inflater, container, false)
-        return binding.root
-    }
-
+class TaskManagementFragment : Fragment(R.layout.fragment_task_management) {
+    private val model: TaskViewModel by viewModels()
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        setupUI()
-        observeData()
-    }
-
-    private fun setupUI() {
-        // 设置RecyclerView
-        taskAdapter = TaskAdapter(
-            onItemClick = { task ->
-                openSyncDetail(task)
-            },
-            onMenuClick = { task, view ->
-                showTaskMenu(task, view)
-            }
+        val b = FragmentTaskManagementBinding.bind(view)
+        val adapter = TaskAdapter(::primary, ::menu)
+        val header = TaskHomeHeaderAdapter(
+            create = { startActivity(TaskEditActivity.createIntent(requireContext())) },
+            connections = { (requireActivity() as MainActivity).openPage("connections") },
+            filter = model::filterPending
         )
-        
-        binding.recyclerView.apply {
-            layoutManager = LinearLayoutManager(requireContext())
-            adapter = taskAdapter
-            layoutAnimation = AnimationUtils.loadLayoutAnimation(context, R.anim.item_animation_fall_down)
-        }
-        
-        // 设置FAB
-        binding.fabAddTask.setOnClickListener {
-            // 打开创建任务Activity
-            val intent = Intent(requireContext(), TaskEditActivity::class.java)
-            startActivity(intent)
-        }
-    }
-
-    private fun observeData() {
-        // 观察任务列表
+        b.recyclerView.layoutManager = LinearLayoutManager(requireContext())
+        b.recyclerView.adapter = ConcatAdapter(header, adapter)
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.tasks.collect { tasks ->
-                taskAdapter.submitList(tasks)
-                
-                // 显示/隐藏空状态
-                if (tasks.isEmpty()) {
-                    binding.recyclerView.visibility = View.GONE
-                    binding.tvEmpty.visibility = View.VISIBLE
-                } else {
-                    binding.recyclerView.visibility = View.VISIBLE
-                    binding.tvEmpty.visibility = View.GONE
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.home.combine(model.pendingOnly) { home, pending -> home to pending }.collect { (home, pending) ->
+                    val cards = home.cards
+                    val pendingCards = cards.filter { it.needsAttention }
+                    if (cards.isEmpty() && pending) model.filterPending(false)
+                    header.render(TaskHomeSummary(cards.size, pendingCards.size, home.connectionCount, pending))
+                    adapter.submitList(if (pending) pendingCards else cards) {
+                        header.stateRestorationPolicy = StateRestorationPolicy.ALLOW
+                    }
                 }
             }
         }
-        
-        // 观察UI状态
+    }
+
+    override fun onResume() { super.onResume(); model.checkGrants() }
+
+    private fun edit(id: String, step: Int) {
+        startActivity(TaskEditActivity.editIntent(requireContext(), id, step))
+    }
+
+    private fun primary(item: TaskCard) {
+        when (item.action) {
+            "启用任务" -> changeEnabled(item, true)
+            "查看执行设置" -> (requireActivity() as MainActivity).openPage("settings")
+            "处理连接" -> (requireActivity() as MainActivity).openPage("connections")
+            "重新选目录" -> edit(item.task.taskId, 1)
+            "重试调度登记" -> viewLifecycleOwner.lifecycleScope.launch {
+                try { model.retrySchedule(item.task) }
+                catch (e: CancellationException) { throw e }
+                catch (e: Exception) { Toast.makeText(requireContext(), "调度登记失败。${e.localizedMessage.orEmpty()}", Toast.LENGTH_LONG).show() }
+            }
+            "预览变更" -> edit(item.task.taskId, 2)
+            else -> item.log?.let { startActivity(SyncDetailActivity.intent(requireContext(), it.logId)) }
+        }
+    }
+
+    private fun changeEnabled(item: TaskCard, enabled: Boolean) {
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.uiState.collect { state ->
-                when (state) {
-                    is TaskViewModel.UiState.Loading -> {
-                        binding.progressBar.visibility = View.VISIBLE
-                    }
-                    is TaskViewModel.UiState.Success -> {
-                        binding.progressBar.visibility = View.GONE
-                        Toast.makeText(requireContext(), state.message, Toast.LENGTH_SHORT).show()
-                        viewModel.resetUiState()
-                    }
-                    is TaskViewModel.UiState.Error -> {
-                        binding.progressBar.visibility = View.GONE
-                        Toast.makeText(requireContext(), state.message, Toast.LENGTH_SHORT).show()
-                        viewModel.resetUiState()
-                    }
-                    is TaskViewModel.UiState.Idle -> {
-                        binding.progressBar.visibility = View.GONE
-                    }
+            try { model.setEnabled(item.task, enabled) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { Toast.makeText(requireContext(), "任务更新未完成。${e.localizedMessage.orEmpty()}", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun menu(item: TaskCard, anchor: View) {
+        PopupMenu(requireContext(), anchor).apply {
+            menu.add(0, 1, 0, R.string.edit_sync)
+            menu.add(0, 2, 1, R.string.expand_schedule)
+            if (item.log != null) menu.add(0, 3, 2, R.string.run_details)
+            if (item.task.isEnabled) menu.add(0, 5, 3, "停用任务")
+            menu.add(0, 4, 3, R.string.danger_remove)
+            setOnMenuItemClickListener {
+                when (it.itemId) {
+                    1 -> edit(item.task.taskId, 0)
+                    2 -> MaterialAlertDialogBuilder(requireContext()).setTitle(item.task.taskName)
+                        .setMessage(model.scheduleText(item.task)).setPositiveButton("关闭", null).show()
+                    3 -> item.log?.let { log -> startActivity(SyncDetailActivity.intent(requireContext(), log.logId)) }
+                    5 -> MaterialAlertDialogBuilder(requireContext()).setTitle("停用此任务？")
+                        .setMessage("将停止调度并取消尚未提交的操作，已有文件和运行记录保留。")
+                        .setNegativeButton("继续使用", null).setPositiveButton("停用任务") { _, _ -> changeEnabled(item, false) }.show()
+                    4 -> MaterialAlertDialogBuilder(requireContext()).setTitle("移除“${item.task.taskName}”？")
+                        .setMessage("将停用后续调度并取消尚未提交的操作。手机和 NAS 文件均会保留，过去的运行仍可在活动中查看。")
+                        .setNegativeButton("保留任务", null).setPositiveButton("移除任务") { _, _ ->
+                            viewLifecycleOwner.lifecycleScope.launch {
+                                try { model.remove(item.task) }
+                                catch (e: CancellationException) { throw e }
+                                catch (e: Exception) { Toast.makeText(requireContext(), "移除失败。${e.localizedMessage}", Toast.LENGTH_LONG).show() }
+                            }
+                        }.show()
                 }
+                true
             }
-        }
+        }.show()
     }
-    
-    private fun showTaskMenu(task: SyncTask, view: View) {
-        val popup = PopupMenu(requireContext(), view)
-        popup.menuInflater.inflate(R.menu.menu_task_options, popup.menu)
-        
-        // 根据任务状态显示/隐藏按钮
-        val isRunning = task.lastSyncStatus == SyncStatus.RUNNING
-        popup.menu.findItem(R.id.action_run).isVisible = !isRunning
-        popup.menu.findItem(R.id.action_cancel).isVisible = isRunning
-        
-        popup.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
-                R.id.action_edit -> {
-                    // 编辑任务
-                    val intent = Intent(requireContext(), TaskEditActivity::class.java)
-                    intent.putExtra(TaskEditActivity.EXTRA_TASK_ID, task.taskId)
-                    startActivity(intent)
-                    true
-                }
-                R.id.action_delete -> {
-                    // 删除任务
-                    viewModel.deleteTask(task)
-                    true
-                }
-                R.id.action_run -> {
-                    // 立即运行任务
-                    runTask(task)
-                    true
-                }
-                R.id.action_cancel -> {
-                    // 取消同步
-                    viewModel.cancelTask(task.taskId)
-                    Toast.makeText(requireContext(), "正在取消同步任务...", Toast.LENGTH_SHORT).show()
-                    true
-                }
-                else -> false
-            }
-        }
-        popup.show()
-    }
-    
-    /**
-     * 运行同步任务
-     */
-    private fun runTask(task: SyncTask) {
-        try {
-            // 立即更新任务状态为运行中
-            viewModel.updateTaskStatus(task.taskId, SyncStatus.RUNNING)
-            
-            // 创建 WorkRequest
-            val workRequest = OneTimeWorkRequestBuilder<SyncWorker>()
-                .setInputData(
-                    workDataOf(
-                        SyncWorker.KEY_TASK_ID to task.taskId
-                    )
-                )
-                .addTag("sync_task")
-                .build()
-            
-            // 使用 enqueueUniqueWork 提交到 WorkManager
-            val workName = "${SyncWorker.WORK_NAME_PREFIX}${task.taskId}"
-            WorkManager.getInstance(requireContext())
-                .enqueueUniqueWork(
-                    workName,
-                    ExistingWorkPolicy.REPLACE,
-                    workRequest
-                )
-            
-            Toast.makeText(
-                requireContext(),
-                "已启动同步任务: ${task.taskName}",
-                Toast.LENGTH_SHORT
-            ).show()
-            
-            android.util.Log.d("TaskManagement", "启动同步任务: taskId=${task.taskId}, workName=$workName")
-            
-        } catch (e: Exception) {
-            android.util.Log.e("TaskManagement", "启动任务失败", e)
-            // 恢复状态
-            viewModel.updateTaskStatus(task.taskId, SyncStatus.FAILED)
-            Toast.makeText(
-                requireContext(),
-                "启动失败: ${e.message}",
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+}
+
+private data class TaskHomeSummary(
+    val total: Int,
+    val pending: Int,
+    val connections: Int,
+    val pendingOnly: Boolean
+)
+
+private class TaskHomeHeaderAdapter(
+    private val create: () -> Unit,
+    private val connections: () -> Unit,
+    private val filter: (Boolean) -> Unit
+) : RecyclerView.Adapter<TaskHomeHeaderAdapter.Holder>() {
+    class Holder(val binding: TaskHomeHeaderBinding) : RecyclerView.ViewHolder(binding.root)
+
+    private var summary: TaskHomeSummary? = null
+
+    init {
+        stateRestorationPolicy = StateRestorationPolicy.PREVENT
     }
 
-    /**
-     * 打开任务详情页面
-     */
-    private fun openSyncDetail(task: SyncTask) {
-        if (task.lastSyncTime == null) {
-            Toast.makeText(requireContext(), "该任务还没有执行过同步", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                // 查询该任务的最新同步日志
-                val logs = logRepository.getSyncLogsByTaskId(task.taskId).first()
-                val latestLog = logs.firstOrNull()
-
-                if (latestLog != null) {
-                    val intent = Intent(requireContext(), SyncDetailActivity::class.java).apply {
-                        putExtra(SyncDetailActivity.EXTRA_SYNC_LOG_ID, latestLog.logId)
-                        putExtra(SyncDetailActivity.EXTRA_TASK_NAME, task.taskName)
-                    }
-                    startActivity(intent)
-                } else {
-                    Toast.makeText(requireContext(), "未找到同步记录", Toast.LENGTH_SHORT).show()
-                }
-            } catch (e: Exception) {
-                android.util.Log.e("TaskManagement", "打开详情失败", e)
-                Toast.makeText(requireContext(), "打开详情失败: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        }
+    fun render(value: TaskHomeSummary) {
+        if (summary == value) return
+        summary = value
+        notifyItemChanged(0, value)
     }
 
-    override fun onDestroyView() {
-        super.onDestroyView()
-        _binding = null
+    override fun getItemCount() = 1
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+        val binding = TaskHomeHeaderBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        ViewCompat.setAccessibilityHeading(binding.homeHeading, true)
+        binding.emptyCreate.setOnClickListener { create() }
+        binding.fabAddTask.setOnClickListener { create() }
+        binding.connectionCard.setOnClickListener { connections() }
+        binding.allTasks.setOnClickListener { filter(false) }
+        binding.pendingTasks.setOnClickListener { filter(true) }
+        return Holder(binding)
+    }
+
+    override fun onBindViewHolder(holder: Holder, position: Int) {
+        holder.binding.show(summary)
+    }
+
+    private fun TaskHomeHeaderBinding.show(state: TaskHomeSummary?) {
+        homeLoading.isVisible = state == null
+        val empty = state?.total == 0
+        val hasTasks = state != null && state.total > 0
+        emptyPanel.isVisible = empty
+        connectionCard.isVisible = empty
+        fabAddTask.isVisible = hasTasks
+        filters.isVisible = hasTasks
+        noPending.isVisible = hasTasks && state?.pendingOnly == true && state.pending == 0
+        if (state == null) return
+        val context = root.context
+        allTasks.text = context.getString(R.string.task_home_all, state.total)
+        pendingTasks.text = context.getString(R.string.task_home_attention, state.pending)
+        filters.check(if (state.pendingOnly) pendingTasks.id else allTasks.id)
+        if (!empty) return
+        val count = if (state.connections == 0) context.getString(R.string.task_home_no_connection)
+        else context.getString(R.string.task_home_saved_connections, state.connections)
+        connectionCount.text = count
+        connectionCard.contentDescription = context.getString(
+            R.string.task_home_connection_action, context.getString(R.string.task_home_nas_connections), count
+        )
     }
 }

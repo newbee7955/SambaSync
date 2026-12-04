@@ -51,22 +51,26 @@ class UploadTaskAdapter(
         fun bind(task: UploadTask) {
             binding.apply {
                 // 文件名
-                tvFileName.text = task.fileName
+                val direction = if (task.transferDirection == "DOWNLOAD") "下载" else "上传"
+                tvFileName.text = "$direction · ${task.fileName}"
 
                 // 文件大小
-                tvFileSize.text = formatSize(task.fileSize)
+                tvFileSize.text = if (task.fileSize < 0) "大小待确认" else formatSize(task.fileSize)
 
                 // 进度
-                val progress = if (task.fileSize > 0) {
-                    ((task.transferredBytes * 100) / task.fileSize).toInt()
-                } else 0
+                val progress = when {
+                    task.status == UploadStatus.SUCCESS -> 100
+                    task.fileSize > 0 -> ((task.transferredBytes.toDouble() / task.fileSize) * 100).toInt().coerceIn(0, 100)
+                    else -> 0
+                }
+                progressBar.isIndeterminate = task.fileSize <= 0 && task.status == UploadStatus.UPLOADING
                 progressBar.progress = progress
-                tvProgress.text = "$progress%"
+                tvProgress.text = if (progressBar.isIndeterminate) "正在传输与核验" else "$progress%"
 
                 // 状态
                 val statusText = when (task.status) {
                     UploadStatus.PENDING -> "等待中"
-                    UploadStatus.UPLOADING -> "上传中"
+                    UploadStatus.UPLOADING -> "${direction}中"
                     UploadStatus.PAUSED -> "已暂停"
                     UploadStatus.SUCCESS -> "已完成"
                     UploadStatus.FAILED -> "失败"

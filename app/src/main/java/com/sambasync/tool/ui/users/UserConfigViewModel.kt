@@ -85,17 +85,19 @@ class UserConfigViewModel @Inject constructor(
      */
     fun toggleUserEnabled(userId: String, enabled: Boolean) {
         viewModelScope.launch {
-            userRepository.toggleUserEnabled(userId, enabled)
+            val result = userRepository.toggleUserEnabled(userId, enabled)
+            _uiState.value = if (result.isSuccess) UiState.Success(if (enabled) "连接已启用" else "连接已停用")
+                else UiState.Error(result.exceptionOrNull()?.localizedMessage ?: "更新连接失败")
         }
     }
     
     /**
      * 测试连接
      */
-    fun testConnection(user: SambaUser) {
+    fun testConnection(user: SambaUser, write: Boolean = false) {
         viewModelScope.launch {
             _uiState.value = UiState.Testing
-            val result = userRepository.testConnection(user)
+            val result = if (write) userRepository.testWriteAccess(user) else userRepository.testConnection(user)
             _uiState.value = when (result) {
                 is ConnectionTestResult.Success -> UiState.TestSuccess(result.message)
                 is ConnectionTestResult.Failure -> UiState.TestFailure(result.error)

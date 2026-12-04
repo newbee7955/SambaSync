@@ -2,6 +2,9 @@ package com.sambasync.tool.data.model
 
 import java.io.File
 
+private val imageExtensions = setOf("jpg", "jpeg", "png", "gif", "bmp", "webp")
+private val videoExtensions = setOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "m4v", "webm")
+
 /**
  * SMB文件信息模型
  * 对应设计文档3.2.1节的文件列表数据模型
@@ -38,7 +41,8 @@ data class SmbFileInfo(
     val canWrite: Boolean = true,
     
     /** 相对于同步根目录的路径（如 "subfolder/file.txt" 或 "file.txt"） */
-    val relativePath: String = ""
+    val relativePath: String = "",
+    val remoteIdentity: String? = null
 ) {
     /**
      * 获取文件扩展名
@@ -64,7 +68,7 @@ data class SmbFileInfo(
      */
     fun isImage(): Boolean {
         val ext = getExtension().lowercase()
-        return ext in listOf("jpg", "jpeg", "png", "gif", "bmp", "webp")
+        return ext in imageExtensions
     }
     
     /**
@@ -72,7 +76,7 @@ data class SmbFileInfo(
      */
     fun isVideo(): Boolean {
         val ext = getExtension().lowercase()
-        return ext in listOf("mp4", "avi", "mkv", "mov", "wmv", "flv", "webm")
+        return ext in videoExtensions
     }
     
     /**

@@ -1,153 +1,99 @@
 package com.sambasync.tool.ui.monitor
 
-import android.content.Intent
 import android.os.Bundle
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.view.animation.AnimationUtils
-import android.view.animation.LayoutAnimationController
-import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.isVisible
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.viewModels
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.recyclerview.widget.ConcatAdapter
 import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.sambasync.tool.R
 import com.sambasync.tool.databinding.FragmentSyncMonitorBinding
-import com.sambasync.tool.data.repository.LogRepository
+import com.sambasync.tool.databinding.HistoryListHeaderBinding
+import com.sambasync.tool.databinding.HistoryPagerBinding
+import com.sambasync.tool.ui.tasks.TaskEditActivity
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import javax.inject.Inject
 
-/**
- * 同步监控Fragment
- * 显示实时同步进度和历史记录
- */
 @AndroidEntryPoint
-class SyncMonitorFragment : Fragment() {
-    private var _binding: FragmentSyncMonitorBinding? = null
-    private val binding get() = _binding!!
-    private val viewModel: SyncMonitorViewModel by viewModels()
-
-    @Inject
-    lateinit var logRepository: LogRepository
-
-    private lateinit var runningTasksAdapter: RunningTasksAdapter
-    private lateinit var taskHistoryAdapter: TaskHistoryAdapter
-
-    override fun onCreateView(
-        inflater: LayoutInflater,
-        container: ViewGroup?,
-        savedInstanceState: Bundle?
-    ): View {
-        _binding = FragmentSyncMonitorBinding.inflate(inflater, container, false)
-        return binding.root
-    }
+class SyncMonitorFragment : Fragment(R.layout.fragment_sync_monitor) {
+    private val model: SyncMonitorViewModel by viewModels()
 
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
-        super.onViewCreated(view, savedInstanceState)
-        setupViews()
-        observeViewModel()
-    }
-
-    private fun setupViews() {
-        // 正在运行的任务列表
-        runningTasksAdapter = RunningTasksAdapter(
-            onCancelClick = { taskId ->
-                viewModel.cancelTask(taskId)
-                Toast.makeText(requireContext(), "正在取消同步任务...", Toast.LENGTH_SHORT).show()
-            },
-            onPauseClick = { taskId ->
-                viewModel.pauseTask(taskId)
-                Toast.makeText(requireContext(), "正在暂停同步任务...", Toast.LENGTH_SHORT).show()
-            }
-        )
-        binding.rvRunningTasks.apply {
-            layoutManager = LinearLayoutManager(requireContext())
-            adapter = runningTasksAdapter
-            layoutAnimation = AnimationUtils.loadLayoutAnimation(context, R.anim.item_animation_fall_down)
+        val binding = FragmentSyncMonitorBinding.bind(view)
+        val history = TaskHistoryAdapter { startActivity(SyncDetailActivity.intent(requireContext(), it)) }
+        history.stateRestorationPolicy = RecyclerView.Adapter.StateRestorationPolicy.PREVENT_WHEN_EMPTY
+        val heading = HistoryHeadingAdapter(model::filter) {
+            startActivity(TaskEditActivity.createIntent(requireContext()))
         }
-
-        // 历史记录列表
-        taskHistoryAdapter = TaskHistoryAdapter { task ->
-            // 点击历史记录，打开详情页面
-            openSyncDetail(task)
-        }
-        binding.rvTaskHistory.apply {
-            layoutManager = LinearLayoutManager(requireContext())
-            adapter = taskHistoryAdapter
-            layoutAnimation = AnimationUtils.loadLayoutAnimation(context, R.anim.item_animation_fall_down)
-        }
-
-        // 刷新按钮
-        binding.btnRefresh.setOnClickListener {
-            viewModel.refresh()
-        }
-
-        // 下拉刷新
-        binding.swipeRefresh.setOnRefreshListener {
-            viewModel.refresh()
-        }
-    }
-
-    private fun observeViewModel() {
-        // 观察正在运行的任务
+        binding.runs.layoutManager = LinearLayoutManager(requireContext())
+        val pager = HistoryPagerBinding.inflate(layoutInflater, binding.runs, false)
+        pager.root.isVisible = false
+        binding.runs.adapter = ConcatAdapter(heading, history, HistorySection(pager.root))
+        var pageToShow: Int? = null
         viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.runningTasks.collect { tasks ->
-                runningTasksAdapter.submitList(tasks)
-                binding.tvNoRunningTasks.visibility =
-                    if (tasks.isEmpty()) View.VISIBLE else View.GONE
-            }
-        }
-
-        // 观察所有任务（历史记录）- 排除正在运行的任务
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.historyTasks.collect { tasks ->
-                taskHistoryAdapter.submitList(tasks)
-            }
-        }
-
-        // 观察加载状态
-        viewLifecycleOwner.lifecycleScope.launch {
-            viewModel.isLoading.collect { isLoading ->
-                binding.swipeRefresh.isRefreshing = isLoading
-            }
-        }
-    }
-    
-    /**
-     * 打开同步详情页面
-     */
-    private fun openSyncDetail(task: com.sambasync.tool.data.model.SyncTask) {
-        // 检查是否有同步记录
-        if (task.lastSyncTime == null) {
-            Toast.makeText(requireContext(), "该任务还没有执行过同步", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        // 查询该任务的最新同步日志
-        viewLifecycleOwner.lifecycleScope.launch {
-            try {
-                val logs = logRepository.getSyncLogsByTaskId(task.taskId).first()
-                val latestLog = logs.firstOrNull()
-                
-                if (latestLog != null) {
-                    val intent = Intent(requireContext(), SyncDetailActivity::class.java)
-                    intent.putExtra(SyncDetailActivity.EXTRA_SYNC_LOG_ID, latestLog.logId)
-                    intent.putExtra(SyncDetailActivity.EXTRA_TASK_NAME, task.taskName)
-                    startActivity(intent)
-                } else {
-                    Toast.makeText(requireContext(), "未找到同步记录", Toast.LENGTH_SHORT).show()
+            viewLifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                model.history.collect { (window, rows) ->
+                    heading.show(HistoryHeading(window.counts.total, window.counts.attention, window.attention))
+                    pager.show(window.index, window.size) { index -> pageToShow = index; model.page(index) }
+                    history.submitList(rows) {
+                        if (pageToShow == window.index) {
+                            pageToShow = null
+                            (binding.runs.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(0, 0)
+                        }
+                    }
                 }
-            } catch (e: Exception) {
-                Toast.makeText(requireContext(), "加载同步记录失败: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }
     }
+}
 
-    override fun onDestroyView() {
-        super.onDestroyView()
-        _binding = null
+private data class HistoryHeading(val total: Int, val attention: Int, val filtered: Boolean)
+
+private class HistoryHeadingAdapter(
+    private val filter: (Boolean) -> Unit,
+    private val createTask: () -> Unit
+) : RecyclerView.Adapter<HistoryHeadingAdapter.Holder>() {
+    private var state: HistoryHeading? = null
+
+    class Holder(val binding: HistoryListHeaderBinding) : RecyclerView.ViewHolder(binding.root)
+
+    fun show(newState: HistoryHeading) {
+        if (state == newState) return
+        state = newState
+        notifyItemChanged(0, newState)
+    }
+
+    override fun getItemCount() = 1
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
+        val binding = HistoryListHeaderBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+        ViewCompat.setAccessibilityHeading(binding.heading, true)
+        binding.all.setOnClickListener { filter(false) }
+        binding.attention.setOnClickListener { filter(true) }
+        return Holder(binding)
+    }
+
+    override fun onBindViewHolder(holder: Holder, position: Int) {
+        val current = state ?: return
+        with(holder.binding) {
+            filters.isVisible = current.total > 0
+            all.text = root.context.getString(R.string.history_all_runs, current.total)
+            attention.text = root.context.getString(R.string.history_attention_runs, current.attention)
+            filters.check(if (current.filtered) attention.id else all.id)
+            val noRuns = current.total == 0
+            emptyPanel.isVisible = noRuns || current.filtered && current.attention == 0
+            empty.setText(if (noRuns) R.string.history_no_runs else R.string.history_no_attention)
+            emptyHint.setText(if (noRuns) R.string.activity_empty else R.string.history_attention_hint)
+            emptyAction.setText(if (noRuns) R.string.new_sync else R.string.history_show_all)
+            emptyAction.setOnClickListener { if (noRuns) createTask() else filter(false) }
+        }
     }
 }

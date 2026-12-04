@@ -13,8 +13,8 @@ android {
         applicationId = "com.sambasync.tool"
         minSdk = 26  // Android 8.0
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 7
+        versionName = "1.1.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -36,6 +36,13 @@ android {
                 "proguard-rules.pro"
             )
         }
+        create("qaStandalone") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".qa"
+            versionNameSuffix = "-qa"
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
+        }
         debug {
             isMinifyEnabled = false
         }
@@ -56,6 +63,8 @@ android {
         dataBinding = false
     }
 
+    sourceSets.getByName("androidTest").assets.srcDir("$projectDir/schemas")
+
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -74,6 +83,7 @@ dependencies {
     implementation("androidx.constraintlayout:constraintlayout:2.1.4")
     implementation("androidx.recyclerview:recyclerview:1.3.2")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    implementation("androidx.exifinterface:exifinterface:1.3.6")
     
     // Material Design 3
     implementation("com.google.android.material:material:1.11.0")
@@ -109,9 +119,9 @@ dependencies {
     // JCIFS-NG for Samba/SMB protocol
     implementation("eu.agno3.jcifs:jcifs-ng:2.1.9")
     
-    // SLF4J & Logback for JCIFS-NG logging
+    // Keep protocol diagnostics in debug builds. Release uses SLF4J's no-provider default.
     implementation("org.slf4j:slf4j-api:2.0.9")
-    implementation("com.github.tony19:logback-android:3.0.0")
+    debugImplementation("com.github.tony19:logback-android:3.0.0")
     
     // Jetpack Security for encryption
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
@@ -127,16 +137,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:1.2.0")
     implementation("androidx.media3:media3-ui:1.2.0")
     implementation("androidx.media3:media3-common:1.2.0")
-    
-    // Apache POI for Office documents (Word/Excel) - lightweight version
-    implementation("org.apache.poi:poi:5.2.5")
-    implementation("org.apache.poi:poi-ooxml:5.2.5")
-    
-    // Markwon for Markdown preview
-    implementation("io.noties.markwon:core:4.6.2")
-    
-    // DataStore (alternative to SharedPreferences)
-    implementation("androidx.datastore:datastore-preferences:1.0.0")
     
     // Gson for JSON parsing
     implementation("com.google.code.gson:gson:2.10.1")

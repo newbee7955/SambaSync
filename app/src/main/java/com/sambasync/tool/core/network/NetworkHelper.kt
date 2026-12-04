@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -57,9 +56,11 @@ class NetworkHelper @Inject constructor(
      */
     fun getCurrentNetworkState(): NetworkState {
         val network = connectivityManager.activeNetwork
-        val capabilities = connectivityManager.getNetworkCapabilities(network)
-        
-        if (network == null || capabilities == null) {
+        return describe(connectivityManager.getNetworkCapabilities(network))
+    }
+
+    private fun describe(capabilities: NetworkCapabilities?): NetworkState {
+        if (capabilities == null) {
             return NetworkState(
                 isConnected = false,
                 networkType = NetworkType.DISCONNECTED,
@@ -122,29 +123,30 @@ class NetworkHelper @Inject constructor(
      * 注册网络状态监听
      */
     private fun registerNetworkCallback() {
-        val request = NetworkRequest.Builder()
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .build()
-        
         networkCallback = object : ConnectivityManager.NetworkCallback() {
+            private var current: Network? = null
+
             override fun onAvailable(network: Network) {
-                _networkState.value = getCurrentNetworkState()
+                current = network
             }
             
             override fun onLost(network: Network) {
-                _networkState.value = getCurrentNetworkState()
+                if (current == network) {
+                    current = null
+                    _networkState.value = describe(null)
+                }
             }
             
             override fun onCapabilitiesChanged(
                 network: Network,
                 networkCapabilities: NetworkCapabilities
             ) {
-                _networkState.value = getCurrentNetworkState()
+                if (current == network) _networkState.value = describe(networkCapabilities)
             }
         }
         
         try {
-            connectivityManager.registerNetworkCallback(request, networkCallback!!)
+            connectivityManager.registerDefaultNetworkCallback(networkCallback!!)
         } catch (e: Exception) {
             // 忽略注册失败
         }

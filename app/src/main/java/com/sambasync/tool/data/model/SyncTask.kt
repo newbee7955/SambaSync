@@ -65,7 +65,12 @@ data class SyncTask(
     val createTime: Long = System.currentTimeMillis(),
     
     /** 更新时间戳 */
-    val updateTime: Long = System.currentTimeMillis()
+    val updateTime: Long = System.currentTimeMillis(),
+    val localTreeUri: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val localGrantFlags: Int = 0,
+    @androidx.room.ColumnInfo(defaultValue = "0") val configRevision: Long = 0,
+    val lastAttemptAt: Long? = null,
+    val lastSuccessfulSyncAt: Long? = null
 )
 
 /**

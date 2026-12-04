@@ -15,6 +15,13 @@ import javax.inject.Singleton
 class UploadTaskRepository @Inject constructor(
     private val uploadTaskDao: UploadTaskDao
 ) {
+    suspend fun claim(id: String) = uploadTaskDao.claim(id, System.currentTimeMillis()) == 1
+    suspend fun transition(id: String, expected: UploadStatus, next: UploadStatus, message: String? = null) =
+        uploadTaskDao.transition(id, expected, next, message) == 1
+    suspend fun submitIntent(id: String, hash: String) = uploadTaskDao.submitIntent(id, hash) == 1
+    suspend fun finishVerified(id: String) = uploadTaskDao.finishVerified(id, System.currentTimeMillis()) == 1
+    suspend fun requeue(id: String, reason: String) = uploadTaskDao.requeue(id, reason) == 1
+    suspend fun unfinished() = uploadTaskDao.unfinished()
     /**
      * 插入上传任务
      */

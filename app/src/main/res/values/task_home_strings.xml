@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="task_home_heading">同步任务</string>
+    <string name="task_home_loading">正在读取同步任务</string>
+    <string name="task_home_all">全部 %1$d</string>
+    <string name="task_home_attention">待处理 %1$d</string>
+    <string name="task_home_none_pending">没有待处理的任务</string>
+    <string name="task_home_nas_connections">NAS 连接</string>
+    <string name="task_home_no_connection">还没有添加服务器</string>
+    <string name="task_home_saved_connections">已保存 %1$d 个连接</string>
+    <string name="task_home_connection_action">%1$s，%2$s，管理连接</string>
+    <string name="task_home_nas">NAS 目录</string>
+    <string name="task_home_nas_alias">NAS · %1$s</string>
+    <string name="task_home_direction_schedule">%1$s · %2$s</string>
+    <string name="task_home_last_success">上次成功　%1$s</string>
+    <string name="task_home_stopped">任务已停用</string>
+    <string name="task_home_disconnected">连接已停用或移除</string>
+    <string name="task_home_lost_grant">手机目录需要授权</string>
+    <string name="task_home_schedule_pending">任务已保存，调度尚未登记</string>
+    <string name="task_home_first_preview">待首次预览</string>
+    <string name="task_home_menu_label">%1$s的更多操作</string>
+    <string name="task_home_primary_label">%1$s，%2$s</string>
+</resources>

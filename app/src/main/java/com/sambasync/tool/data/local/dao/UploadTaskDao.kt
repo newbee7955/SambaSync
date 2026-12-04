@@ -10,6 +10,23 @@ import kotlinx.coroutines.flow.Flow
  */
 @Dao
 interface UploadTaskDao {
+    @Query("UPDATE upload_tasks SET status='UPLOADING', startTime=COALESCE(startTime,:now), transferredBytes=0, errorMessage=NULL WHERE taskId=:id AND status IN ('PENDING','UPLOADING')")
+    suspend fun claim(id: String, now: Long): Int
+
+    @Query("UPDATE upload_tasks SET status=:next, errorMessage=:message WHERE taskId=:id AND status=:expected")
+    suspend fun transition(id: String, expected: UploadStatus, next: UploadStatus, message: String?): Int
+
+    @Query("UPDATE upload_tasks SET commitIntent=1, sourceSha256=:hash WHERE taskId=:id AND status='UPLOADING'")
+    suspend fun submitIntent(id: String, hash: String): Int
+
+    @Query("UPDATE upload_tasks SET status='SUCCESS', endTime=:now, transferredBytes=fileSize, errorMessage=NULL WHERE taskId=:id AND commitIntent=1")
+    suspend fun finishVerified(id: String, now: Long): Int
+
+    @Query("UPDATE upload_tasks SET status='PENDING', retryCount=retryCount+1, errorMessage=:reason WHERE taskId=:id AND status='UPLOADING' AND retryCount < maxRetries")
+    suspend fun requeue(id: String, reason: String): Int
+
+    @Query("SELECT * FROM upload_tasks WHERE status IN ('PENDING','UPLOADING')")
+    suspend fun unfinished(): List<UploadTask>
     
     /**
      * 插入上传任务
@@ -74,7 +91,7 @@ interface UploadTaskDao {
     /**
      * 更新传输进度
      */
-    @Query("UPDATE upload_tasks SET transferredBytes = :transferredBytes, uploadSpeed = :speed WHERE taskId = :taskId")
+    @Query("UPDATE upload_tasks SET transferredBytes = :transferredBytes, uploadSpeed = :speed WHERE taskId = :taskId AND status = 'UPLOADING'")
     suspend fun updateProgress(taskId: String, transferredBytes: Long, speed: Long? = null)
     
     /**

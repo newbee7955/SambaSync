@@ -24,10 +24,10 @@ import com.sambasync.tool.data.model.*
         SyncLog::class,
         FileOperationLog::class,
         SyncFileDetail::class,
-        UploadTask::class
+        UploadTask::class, ActiveRun::class, RunFile::class, VerifiedFile::class, ScheduledTrigger::class
     ],
-    version = 7,
-    exportSchema = false  // 开发阶段关闭schema导出
+    version = 10,
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -39,9 +39,59 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun fileOperationLogDao(): FileOperationLogDao
     abstract fun syncFileDetailDao(): SyncFileDetailDao
     abstract fun uploadTaskDao(): UploadTaskDao
+    abstract fun runDao(): RunDao
     
     companion object {
         const val DATABASE_NAME = "samba_sync.db"
+
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE active_runs ADD COLUMN ioRetries INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE active_runs ADD COLUMN foregroundDenials INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX index_sync_logs_startTime_logId ON sync_logs(startTime,logId)")
+                db.execSQL("CREATE INDEX index_sync_logs_status_startTime_logId ON sync_logs(status,startTime,logId)")
+                db.execSQL("CREATE INDEX index_sync_logs_taskId_startTime ON sync_logs(taskId ASC,startTime DESC)")
+                db.execSQL("CREATE INDEX index_sync_file_details_syncLogId_startTime_detailId ON sync_file_details(syncLogId,startTime,detailId)")
+                db.execSQL("CREATE INDEX index_run_files_runId_state_relativePath ON run_files(runId,state,relativePath)")
+                db.execSQL("DROP INDEX index_run_files_runId_state")
+                db.execSQL(RECONCILE_RECORDED_RUNS)
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                fun add(table: String, vararg columns: String) {
+                    for (column in columns) db.execSQL("ALTER TABLE $table ADD COLUMN $column")
+                }
+                add("sync_tasks", "localTreeUri TEXT", "localGrantFlags INTEGER NOT NULL DEFAULT 0",
+                    "configRevision INTEGER NOT NULL DEFAULT 0", "lastAttemptAt INTEGER", "lastSuccessfulSyncAt INTEGER")
+                add("samba_users", "requireEncryption INTEGER NOT NULL DEFAULT 0", "credentialVersion INTEGER NOT NULL DEFAULT 0")
+                add("sync_logs", "parentRunId TEXT", "triggerKey TEXT", "triggerSource TEXT")
+                add("upload_tasks", "credentialVersion INTEGER", "sourceSha256 TEXT", "commitIntent INTEGER NOT NULL DEFAULT 0",
+                    "transferDirection TEXT NOT NULL DEFAULT 'UPLOAD'", "localTreeUri TEXT", "sourceVersion TEXT", "endpointIdentity TEXT")
+                db.execSQL("CREATE UNIQUE INDEX index_sync_logs_triggerKey ON sync_logs(triggerKey)")
+                db.execSQL("CREATE TABLE scheduled_triggers (triggerKey TEXT NOT NULL PRIMARY KEY, runId TEXT NOT NULL)")
+                db.execSQL("""CREATE TABLE active_runs (taskId TEXT NOT NULL PRIMARY KEY, runId TEXT NOT NULL,
+                    revision INTEGER NOT NULL, generation INTEGER NOT NULL, phase TEXT NOT NULL, scope TEXT,
+                    prepared INTEGER NOT NULL, owner TEXT)""")
+                db.execSQL("CREATE UNIQUE INDEX index_active_runs_runId ON active_runs(runId)")
+                db.execSQL("""CREATE TABLE run_files (runId TEXT NOT NULL, relativePath TEXT NOT NULL, originalAction TEXT NOT NULL,
+                    action TEXT NOT NULL, state TEXT NOT NULL, localHash TEXT, remoteHash TEXT, size INTEGER NOT NULL,
+                    targetPath TEXT NOT NULL, localSize INTEGER, remoteSize INTEGER, localModifiedAt INTEGER,
+                    remoteModifiedAt INTEGER, payload TEXT NOT NULL, error TEXT, PRIMARY KEY(runId,relativePath))""")
+                db.execSQL("CREATE INDEX index_run_files_runId_state ON run_files(runId,state)")
+                db.execSQL("""CREATE TABLE verified_files (taskId TEXT NOT NULL, scope TEXT NOT NULL, relativePath TEXT NOT NULL,
+                    sha256 TEXT NOT NULL, PRIMARY KEY(taskId,scope,relativePath))""")
+                // A pre-upgrade worker cannot provide a verified file result.
+                db.execSQL("UPDATE sync_tasks SET lastSyncStatus='CANCELLED' WHERE lastSyncStatus IN ('RUNNING','PENDING')")
+                db.execSQL("UPDATE sync_logs SET status='CANCELLED', detailMessage='升级前运行已中断，文件结果待核验' WHERE status IN ('RUNNING','STARTED')")
+            }
+        }
         
         /**
          * 版本5到6的迁移：添加compareStrategy字段

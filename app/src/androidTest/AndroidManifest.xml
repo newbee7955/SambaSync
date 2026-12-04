@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- AGP applies defaultConfig.testInstrumentationRunner to the first declaration. -->
+    <instrumentation
+        android:name="androidx.test.runner.AndroidJUnitRunner"
+        android:targetPackage="com.sambasync.tool" />
+    <instrumentation
+        android:name="com.sambasync.tool.ReleaseCryptoInstrumentation"
+        android:targetPackage="com.sambasync.tool" />
+</manifest>

@@ -1,9 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <full-backup-content>
-    <!-- 包含应用配置文件 -->
-    <include domain="sharedpref" path="."/>
-    
-    <!-- 排除敏感数据 -->
-    <exclude domain="sharedpref" path="encrypted_prefs.xml"/>
-    <exclude domain="database" path="samba_sync.db"/>
+    <include domain="sharedpref" path="app_settings.xml" />
 </full-backup-content>

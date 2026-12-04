@@ -41,6 +41,12 @@ interface SyncFileDetailDao {
      */
     @Query("SELECT * FROM sync_file_details WHERE syncLogId = :syncLogId ORDER BY startTime ASC")
     fun getDetailsBySyncLogId(syncLogId: String): Flow<List<SyncFileDetail>>
+
+    @Query("SELECT * FROM sync_file_details WHERE syncLogId=:syncLogId ORDER BY startTime, detailId LIMIT :limit OFFSET :offset")
+    fun observeDetailPage(syncLogId: String, limit: Int, offset: Int): Flow<List<SyncFileDetail>>
+
+    @Query("SELECT COUNT(*) FROM sync_file_details WHERE syncLogId=:syncLogId")
+    fun observeDetailCount(syncLogId: String): Flow<Int>
     
     /**
      * 根据任务ID获取所有文件明细
@@ -73,7 +79,7 @@ interface SyncFileDetailDao {
             SUM(CASE WHEN result = 'FAILED' THEN 1 ELSE 0 END) as failedFiles,
             SUM(CASE WHEN result = 'CONFLICT' THEN 1 ELSE 0 END) as conflictFiles,
             SUM(fileSize) as totalBytes,
-            SUM(CASE WHEN result = 'SUCCESS' THEN fileSize ELSE 0 END) as transferredBytes
+            COALESCE(SUM(CASE WHEN result = 'SUCCESS' AND operationType IN ('UPLOAD','DOWNLOAD','UPDATE_LOCAL','UPDATE_REMOTE') THEN fileSize ELSE 0 END),0) as transferredBytes
         FROM sync_file_details 
         WHERE syncLogId = :syncLogId
     """)

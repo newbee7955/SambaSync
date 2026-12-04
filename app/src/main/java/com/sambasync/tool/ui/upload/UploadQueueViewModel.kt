@@ -9,6 +9,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -22,26 +23,6 @@ class UploadQueueViewModel @Inject constructor(
     private val uploadQueueManager: UploadQueueManager
 ) : ViewModel() {
 
-    // 所有上传任务
-    val allTasks: StateFlow<List<UploadTask>> = uploadQueueManager.getAllUploadTasks()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // 正在上传的任务
-    val uploadingTasks: StateFlow<List<UploadTask>> = uploadQueueManager.getUploadTasksByStatus(UploadStatus.UPLOADING)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // 等待中的任务
-    val pendingTasks: StateFlow<List<UploadTask>> = uploadQueueManager.getUploadTasksByStatus(UploadStatus.PENDING)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // 已完成的任务
-    val completedTasks: StateFlow<List<UploadTask>> = uploadQueueManager.getUploadTasksByStatus(UploadStatus.SUCCESS)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    // 失败的任务
-    val failedTasks: StateFlow<List<UploadTask>> = uploadQueueManager.getUploadTasksByStatus(UploadStatus.FAILED)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
     // UI 状态
     private val _uiState = MutableStateFlow<UiState>(UiState.Idle)
     val uiState: StateFlow<UiState> = _uiState.asStateFlow()
@@ -49,6 +30,16 @@ class UploadQueueViewModel @Inject constructor(
     // 当前显示的标签页
     private val _currentTab = MutableStateFlow(0)
     val currentTab: StateFlow<Int> = _currentTab.asStateFlow()
+    val visibleTasks = combine(uploadQueueManager.getAllUploadTasks(), currentTab) { rows, tab ->
+        val status = when (tab) {
+            1 -> UploadStatus.UPLOADING
+            2 -> UploadStatus.PENDING
+            3 -> UploadStatus.SUCCESS
+            4 -> UploadStatus.FAILED
+            else -> null
+        }
+        if (status == null) rows else rows.filter { it.status == status }
+    }
 
     /**
      * 暂停上传任务
@@ -57,7 +48,7 @@ class UploadQueueViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 uploadQueueManager.pauseUpload(taskId)
-                _uiState.value = UiState.Success("已暂停")
+                _uiState.value = UiState.Success("已提交暂停请求")
             } catch (e: Exception) {
                 _uiState.value = UiState.Error(e.message ?: "暂停失败")
             }
@@ -71,7 +62,7 @@ class UploadQueueViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 uploadQueueManager.resumeUpload(taskId)
-                _uiState.value = UiState.Success("已恢复上传")
+                _uiState.value = UiState.Success("已提交恢复请求")
             } catch (e: Exception) {
                 _uiState.value = UiState.Error(e.message ?: "恢复失败")
             }
@@ -85,7 +76,7 @@ class UploadQueueViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 uploadQueueManager.cancelUpload(taskId)
-                _uiState.value = UiState.Success("已取消")
+                _uiState.value = UiState.Success("已提交取消请求")
             } catch (e: Exception) {
                 _uiState.value = UiState.Error(e.message ?: "取消失败")
             }

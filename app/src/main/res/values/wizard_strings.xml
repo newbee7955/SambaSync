@@ -1,0 +1,29 @@
+<resources>
+    <string name="wizard_step_count">步骤 %1$d / 3</string>
+    <string name="wizard_step_spoken">第 %1$d 步，共 3 步</string>
+    <string name="wizard_step_direction_label">方向</string>
+    <string name="wizard_step_folders_label">目录</string>
+    <string name="wizard_step_preview_label">预览</string>
+    <string name="wizard_backup_note">将手机文件复制到 NAS</string>
+    <string name="wizard_download_note">将 NAS 文件复制到手机</string>
+    <string name="wizard_both_note">同步手机和 NAS 两端的变更</string>
+    <string name="wizard_task_name_optional">任务名称（选填）</string>
+    <string name="wizard_default_name_hint">默认使用同步方向名称</string>
+    <string name="wizard_source_folder">来源 · %1$s</string>
+    <string name="wizard_target_folder">目标 · %1$s</string>
+    <string name="wizard_choose_connection_first">请先选择 NAS 连接</string>
+    <string name="wizard_inactive_account">%1$s（已停用）</string>
+    <string name="wizard_collapsed">已收起</string>
+    <string name="wizard_expanded">已展开</string>
+    <string name="wizard_save_only">仅保存任务</string>
+    <string name="wizard_reviewed">已核对 %1$d 项</string>
+    <string name="wizard_no_review">尚无已核对的清单</string>
+    <string name="wizard_unresolved">%1$d 项待逐一选择</string>
+    <string name="wizard_group_count">%1$s · %2$d 项</string>
+    <string name="wizard_group_files">%1$s 等</string>
+    <string name="wizard_schedule_retry">重试调度登记</string>
+    <string name="wizard_reading_folders">正在读取目录…</string>
+    <string name="wizard_no_subfolders">当前页没有子目录</string>
+    <string name="wizard_more_folders">加载更多</string>
+    <string name="wizard_unavailable_connection">连接已停用或移除</string>
+</resources>

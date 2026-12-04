@@ -1,140 +1,58 @@
 package com.sambasync.tool.core.sync
 
+import com.sambasync.tool.core.storage.StoreEntry
+import com.sambasync.tool.core.storage.foldedPath
 import com.sambasync.tool.data.model.ConflictStrategy
-import com.sambasync.tool.data.model.LocalFileInfo
-import com.sambasync.tool.data.model.SmbFileInfo
-import javax.inject.Inject
-import javax.inject.Singleton
+import com.sambasync.tool.data.model.SyncDirection
+import com.sambasync.tool.data.model.SyncTask
 
-/**
- * 冲突解决器
- * 根据配置的冲突策略处理文件冲突
- */
-@Singleton
-class ConflictResolver @Inject constructor() {
-    
-    /**
-     * 冲突解决结果
-     */
-    sealed class ResolutionResult {
-        // 保留本地文件，覆盖远程文件
-        data class KeepLocal(val localFile: LocalFileInfo, val remoteFile: SmbFileInfo) : ResolutionResult()
-        
-        // 保留远程文件，覆盖本地文件
-        data class KeepRemote(val localFile: LocalFileInfo, val remoteFile: SmbFileInfo) : ResolutionResult()
-        
-        // 保留双方文件，需要重命名
-        data class KeepBoth(
-            val localFile: LocalFileInfo,
-            val remoteFile: SmbFileInfo,
-            val renamedLocalName: String?,
-            val renamedRemoteName: String?
-        ) : ResolutionResult()
-        
-        // 需要手动选择
-        data class NeedManualChoice(val localFile: LocalFileInfo, val remoteFile: SmbFileInfo) : ResolutionResult()
-    }
-    
-    /**
-     * 解决冲突
-     * @param localFile 本地文件信息
-     * @param remoteFile 远程文件信息
-     * @param strategy 冲突策略
-     * @return 冲突解决结果
-     */
-    fun resolveConflict(
-        localFile: LocalFileInfo,
-        remoteFile: SmbFileInfo,
-        strategy: ConflictStrategy
-    ): ResolutionResult {
-        return when (strategy) {
-            ConflictStrategy.PREFER_LOCAL -> {
-                ResolutionResult.KeepLocal(localFile, remoteFile)
-            }
-            
-            ConflictStrategy.PREFER_REMOTE -> {
-                ResolutionResult.KeepRemote(localFile, remoteFile)
-            }
-            
-            ConflictStrategy.KEEP_BOTH -> {
-                val timestamp = System.currentTimeMillis()
-                val localNewName = generateRenamedFileName(localFile.fileName, "local", timestamp)
-                val remoteNewName = generateRenamedFileName(remoteFile.fileName, "remote", timestamp)
-                ResolutionResult.KeepBoth(
-                    localFile = localFile,
-                    remoteFile = remoteFile,
-                    renamedLocalName = localNewName,
-                    renamedRemoteName = remoteNewName
-                )
-            }
-            
-            ConflictStrategy.MANUAL_CHOOSE -> {
-                ResolutionResult.NeedManualChoice(localFile, remoteFile)
-            }
-            
-            ConflictStrategy.PREFER_NEWER -> {
-                // 根据修改时间判断
-                if (localFile.lastModified > remoteFile.lastModified) {
-                    ResolutionResult.KeepLocal(localFile, remoteFile)
-                } else {
-                    ResolutionResult.KeepRemote(localFile, remoteFile)
-                }
-            }
+internal object ConflictResolver {
+    fun bothChanged(task: SyncTask, local: StoreEntry, remote: StoreEntry): String {
+        val choice = when (task.conflictStrategy) {
+            ConflictStrategy.KEEP_BOTH -> "KEEP_BOTH"
+            ConflictStrategy.MANUAL_CHOOSE -> "CONFLICT"
+            ConflictStrategy.PREFER_LOCAL -> "UPLOAD"
+            ConflictStrategy.PREFER_REMOTE -> "DOWNLOAD"
+            ConflictStrategy.PREFER_NEWER -> newer(local, remote)
+        }
+        return when {
+            choice == "UPLOAD" && task.syncDirection == SyncDirection.REMOTE_TO_LOCAL -> "CONFLICT"
+            choice == "DOWNLOAD" && task.syncDirection == SyncDirection.LOCAL_TO_REMOTE -> "CONFLICT"
+            else -> choice
         }
     }
-    
-    /**
-     * 批量解决冲突
-     */
-    fun resolveConflicts(
-        conflicts: List<Pair<LocalFileInfo, SmbFileInfo>>,
-        strategy: ConflictStrategy
-    ): List<ResolutionResult> {
-        return conflicts.map { (localFile, remoteFile) ->
-            resolveConflict(localFile, remoteFile, strategy)
+
+    private fun newer(local: StoreEntry, remote: StoreEntry): String {
+        val left = local.timeUncertaintyMs ?: return "CONFLICT"
+        val right = remote.timeUncertaintyMs ?: return "CONFLICT"
+        if (local.modifiedAt <= 0 || remote.modifiedAt <= 0 || left < 0 || right < 0) return "CONFLICT"
+        val uncertainty = left.coerceAtMost(Long.MAX_VALUE - right) + right
+        return when {
+            local.modifiedAt - remote.modifiedAt > uncertainty -> "UPLOAD"
+            remote.modifiedAt - local.modifiedAt > uncertainty -> "DOWNLOAD"
+            else -> "CONFLICT"
         }
     }
-    
-    /**
-     * 生成重命名的文件名
-     * 格式：文件名_标签_时间戳.扩展名
-     * 例如：document_local_1234567890.pdf
-     */
-    private fun generateRenamedFileName(originalName: String, tag: String, timestamp: Long): String {
-        val dotIndex = originalName.lastIndexOf('.')
-        return if (dotIndex > 0) {
-            val name = originalName.substring(0, dotIndex)
-            val extension = originalName.substring(dotIndex)
-            "${name}_${tag}_${timestamp}${extension}"
-        } else {
-            "${originalName}_${tag}_${timestamp}"
+
+    fun alternate(path: String, fromPhone: Boolean, reserved: MutableSet<String>): String {
+        val directory = path.substringBeforeLast('/', "")
+        val name = path.substringAfterLast('/')
+        val dot = name.lastIndexOf('.').takeIf { it > 0 } ?: name.length
+        val origin = if (fromPhone) "手机副本" else "NAS副本"
+        var index = 1
+        while (true) {
+            val suffix = if (index == 1) origin else "$origin $index"
+            val label = " ($suffix)"
+            // Leave space for the suffix on both an SMB name and Android's UTF-8 filesystem.
+            val extension = name.drop(dot).takeIf { it.toByteArray(Charsets.UTF_8).size <= 64 }.orEmpty()
+            var stem = if (extension.isEmpty()) name else name.take(dot)
+            while ((stem + label + extension).toByteArray(Charsets.UTF_8).size > 255) {
+                stem = stem.dropLast(Character.charCount(stem.codePointBefore(stem.length)))
+            }
+            val sibling = stem + label + extension
+            val candidate = if (directory.isEmpty()) sibling else "$directory/$sibling"
+            if (reserved.add(foldedPath(candidate))) return candidate
+            index++
         }
-    }
-    
-    /**
-     * 根据策略获取操作描述
-     */
-    fun getStrategyDescription(strategy: ConflictStrategy): String {
-        return when (strategy) {
-            ConflictStrategy.PREFER_LOCAL -> "以本地文件为准，覆盖远程文件"
-            ConflictStrategy.PREFER_REMOTE -> "以远程文件为准，覆盖本地文件"
-            ConflictStrategy.KEEP_BOTH -> "保留双方文件，自动重命名"
-            ConflictStrategy.MANUAL_CHOOSE -> "手动选择保留哪个文件"
-            ConflictStrategy.PREFER_NEWER -> "保留修改时间较新的文件"
-        }
-    }
-    
-    /**
-     * 判断是否需要用户交互
-     */
-    fun needsUserInteraction(result: ResolutionResult): Boolean {
-        return result is ResolutionResult.NeedManualChoice
-    }
-    
-    /**
-     * 获取所有需要用户交互的冲突
-     */
-    fun filterManualChoices(results: List<ResolutionResult>): List<ResolutionResult.NeedManualChoice> {
-        return results.filterIsInstance<ResolutionResult.NeedManualChoice>()
     }
 }

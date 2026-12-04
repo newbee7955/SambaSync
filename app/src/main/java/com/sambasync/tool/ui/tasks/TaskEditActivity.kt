@@ -1,526 +1,442 @@
 package com.sambasync.tool.ui.tasks
 
 import android.app.Activity
-import android.app.TimePickerDialog
+import android.content.Context
 import android.content.Intent
+import android.content.res.ColorStateList
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.provider.DocumentsContract
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.TypefaceSpan
 import android.view.View
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.text.buildSpannedString
+import androidx.core.text.inSpans
+import androidx.core.view.AccessibilityDelegateCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
+import androidx.core.view.isVisible
+import androidx.core.widget.doAfterTextChanged
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.gson.Gson
 import com.sambasync.tool.R
+import com.sambasync.tool.core.sync.PlannedFile
+import com.sambasync.tool.core.samba.SmbEndpoint
 import com.sambasync.tool.data.model.*
 import com.sambasync.tool.databinding.ActivityTaskEditBinding
-import com.sambasync.tool.databinding.DialogScheduleConfigBinding
+import com.sambasync.tool.ui.common.*
+import com.sambasync.tool.ui.monitor.SyncDetailActivity
+import com.sambasync.tool.ui.users.ConnectionEditorDialog
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import java.util.*
-import javax.inject.Inject
+import kotlinx.coroutines.withContext
 
-/**
- * 任务创建/编辑页面
- */
 @AndroidEntryPoint
 class TaskEditActivity : AppCompatActivity() {
-    
-    private lateinit var binding: ActivityTaskEditBinding
-    private val viewModel: TaskEditViewModel by viewModels()
-    
-    @Inject
-    lateinit var gson: Gson
-    
-    private var editingTask: SyncTask? = null
-    private var availableUsers: List<SambaUser> = emptyList()
-    private var scheduleConfig: ScheduleConfig? = null
-    
-    companion object {
-        const val EXTRA_TASK_ID = "task_id"
-        const val REQUEST_CODE_REMOTE_FOLDER = 1001
-    }
-    
-    // 本地文件夹选择器
-    private val localFolderPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocumentTree()
-    ) { uri: Uri? ->
-        uri?.let {
-            handleLocalFolderSelected(it)
+    private lateinit var b: ActivityTaskEditBinding
+    private val model: TaskEditViewModel by viewModels()
+    private var rendering = false
+    private var previousStep = -1
+    private var lastPlan: List<PlannedFile>? = null
+    private var lastChoices: Map<String, String>? = null
+    private val task get() = model.screen.value.task
+    private val user get() = model.users.value.firstOrNull { it.userId == task?.associatedUserId }
+
+    private val pickLocal = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        val uri = data?.data
+        if (result.resultCode == Activity.RESULT_OK && uri != null) {
+            lifecycleScope.launch {
+                val draft = model.screen.map { it.task }.filterNotNull().first()
+                try {
+                    val flags = data.flags and (Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    require(flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0 && DocumentsContract.isTreeUri(uri)) { "未获得目录读取授权" }
+                    if (draft.syncDirection != SyncDirection.LOCAL_TO_REMOTE) require(flags and Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0) { "下载需要可写的目录" }
+                    val display = withContext(Dispatchers.IO) {
+                        contentResolver.takePersistableUriPermission(uri, flags)
+                        val doc = DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
+                        contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)?.use {
+                            if (it.moveToFirst()) it.getString(0) else null
+                        } ?: error("目录未能读取，请重新选择。")
+                    }
+                    task?.let { model.edit(it.copy(localTreeUri = uri.toString(), localFolderPath = display, localGrantFlags = flags)) }
+                } catch (e: CancellationException) { throw e }
+                catch (e: Exception) { model.report("目录授权失败。${e.localizedMessage.orEmpty()}") }
+            }
         }
     }
-    
+    private val pickRemote = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val path = result.data?.getStringExtra("selected_path")
+        if (result.resultCode == Activity.RESULT_OK && !path.isNullOrBlank()) lifecycleScope.launch {
+            val draft = model.screen.map { it.task }.filterNotNull().first()
+            if (result.data?.getStringExtra("user_id") == draft.associatedUserId) model.edit(draft.copy(remoteFolderPath = path))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityTaskEditBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        
-        setupToolbar()
-        setupUI()
-        observeData()
-        
-        val taskId = intent.getStringExtra(EXTRA_TASK_ID)
-        if (taskId != null) {
-            viewModel.loadTask(taskId)
-        } else {
-            viewModel.loadUsers()
+        b = ActivityTaskEditBinding.inflate(layoutInflater)
+        setContentView(b.root)
+        b.toolbar.setTitle(if (intent.hasExtra(EXTRA_TASK_ID)) R.string.edit_sync else R.string.new_sync)
+        b.toolbar.setNavigationOnClickListener { back() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) { override fun handleOnBackPressed() = back() })
+        ViewCompat.setAccessibilityHeading(b.heading, true)
+        ViewCompat.setAccessibilityHeading(b.planSummary, true)
+        b.backup.text = twoLines(getString(R.string.direction_backup), getString(R.string.wizard_backup_note))
+        b.download.text = twoLines(getString(R.string.direction_download), getString(R.string.wizard_download_note))
+        b.both.text = twoLines(getString(R.string.direction_both), getString(R.string.wizard_both_note))
+        describeField(b.connection, b.serverLabel, b.connectionName)
+        describeField(b.pickLocal, b.localLabel, b.localName)
+        describeField(b.pickRemote, b.remoteLabel, b.remoteName)
+        setRulesOpen(savedInstanceState?.getBoolean("rulesOpen") ?: false)
+        b.name.doAfterTextChanged { if (!rendering) task?.let { t -> model.edit(t.copy(taskName = it.toString())) } }
+        b.directions.setOnCheckedChangeListener { _, id ->
+            if (!rendering) task?.let { t -> model.edit(t.copy(syncDirection = when (id) {
+                R.id.download -> SyncDirection.REMOTE_TO_LOCAL
+                R.id.both -> SyncDirection.BIDIRECTIONAL
+                else -> SyncDirection.LOCAL_TO_REMOTE
+            })) }
         }
-    }
-    
-    private fun setupToolbar() {
-        setSupportActionBar(binding.toolbar)
-        supportActionBar?.apply {
-            setDisplayHomeAsUpEnabled(true)
-            setDisplayShowHomeEnabled(true)
-            title = if (intent.hasExtra(EXTRA_TASK_ID)) "编辑任务" else "新建任务"
-        }
-        
-        binding.toolbar.setNavigationOnClickListener {
-            finish()
-        }
-    }
-    
-    private fun setupUI() {
-        // 同步方向选择
-        ArrayAdapter.createFromResource(
-            this,
-            R.array.sync_directions,
-            android.R.layout.simple_spinner_item
-        ).also { adapter ->
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            binding.spinnerDirection.adapter = adapter
-        }
-        
-        // 冲突策略选择
-        ArrayAdapter.createFromResource(
-            this,
-            R.array.conflict_strategies,
-            android.R.layout.simple_spinner_item
-        ).also { adapter ->
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            binding.spinnerConflictStrategy.adapter = adapter
-        }
-        
-        // 文件比对策略选择
-        ArrayAdapter.createFromResource(
-            this,
-            R.array.compare_strategies,
-            android.R.layout.simple_spinner_item
-        ).also { adapter ->
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            binding.spinnerCompareStrategy.adapter = adapter
-            // 默认选择"标准比对"
-            binding.spinnerCompareStrategy.setSelection(1)
-        }
-        
-        // 触发模式选择
-        ArrayAdapter.createFromResource(
-            this,
-            R.array.trigger_modes,
-            android.R.layout.simple_spinner_item
-        ).also { adapter ->
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            binding.spinnerTriggerMode.adapter = adapter
-        }
-        
-        // 监听触发模式变化
-        binding.spinnerTriggerMode.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                // 位置 1 是定时触发
-                binding.btnScheduleConfig.visibility = if (position == 1) View.VISIBLE else View.GONE
-            }
-            
-            override fun onNothingSelected(parent: AdapterView<*>?) {
-                binding.btnScheduleConfig.visibility = View.GONE
+        b.connection.setOnClickListener { chooseConnection() }
+        b.addConnection.setOnClickListener { ConnectionEditorDialog.create().show(supportFragmentManager, "connection") }
+        supportFragmentManager.setFragmentResultListener(ConnectionEditorDialog.RESULT, this) { _, data ->
+            val id = data.getString("id") ?: return@setFragmentResultListener
+            lifecycleScope.launch {
+                val draft = model.screen.map { it.task }.filterNotNull().first()
+                val saved = model.connections.getUserById(id)
+                val keepRemote = draft.associatedUserId == id && saved != null &&
+                    runCatching { SmbEndpoint.from(saved).resolve(draft.remoteFolderPath, true) }.isSuccess
+                model.edit(draft.copy(associatedUserId = id, remoteFolderPath = if (keepRemote) draft.remoteFolderPath else data.getString("root").orEmpty()))
             }
         }
-        
-        // 保存按钮
-        binding.btnSave.setOnClickListener {
-            saveTask()
-        }
-        
-        // 选择本地文件夹
-        binding.btnSelectLocalFolder.setOnClickListener {
-            selectLocalFolder()
-        }
-        
-        // 本地文件夹输入框点击
-        binding.etLocalFolder.setOnClickListener {
-            selectLocalFolder()
-        }
-        
-        // 选择远程文件夹
-        binding.btnSelectRemoteFolder.setOnClickListener {
-            selectRemoteFolder()
-        }
-        
-        // 远程文件夹输入框点击
-        binding.etRemoteFolder.setOnClickListener {
-            selectRemoteFolder()
-        }
-        
-        // 定时配置按钮
-        binding.btnScheduleConfig.setOnClickListener {
-            showScheduleConfigDialog()
-        }
-    }
-    
-    private fun observeData() {
-        lifecycleScope.launch {
-            viewModel.users.collect { users ->
-                availableUsers = users
-                updateUserSpinner()
-            }
-        }
-        
-        lifecycleScope.launch {
-            viewModel.task.collect { task ->
-                task?.let {
-                    editingTask = it
-                    fillTaskData(it)
-                }
-            }
-        }
-    }
-    
-    private fun updateUserSpinner() {
-        val userNames = availableUsers.map { it.userAlias }
-        ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_item,
-            userNames
-        ).also { adapter ->
-            adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
-            binding.spinnerUser.adapter = adapter
-        }
-    }
-    
-    private fun fillTaskData(task: SyncTask) {
-        binding.etTaskName.setText(task.taskName)
-        binding.etLocalFolder.setText(task.localFolderPath)
-        binding.etRemoteFolder.setText(task.remoteFolderPath)
-        
-        // 设置用户选择
-        val userIndex = availableUsers.indexOfFirst { it.userId == task.associatedUserId }
-        if (userIndex >= 0) {
-            binding.spinnerUser.setSelection(userIndex)
-        }
-        
-        // 设置同步方向
-        binding.spinnerDirection.setSelection(task.syncDirection.ordinal)
-        
-        // 设置冲突策略
-        binding.spinnerConflictStrategy.setSelection(task.conflictStrategy.ordinal)
-        
-        // 设置文件比对策略
-        binding.spinnerCompareStrategy.setSelection(task.compareStrategy.ordinal)
-        
-        // 设置开关
-        binding.switchDeleteSync.isChecked = task.deleteSyncEnabled
-        binding.switchIncrementalSync.isChecked = task.incrementalSyncEnabled
-        
-        // 设置触发模式
-        binding.spinnerTriggerMode.setSelection(task.triggerMode.ordinal)
-        
-        // 加载定时配置
-        task.scheduleConfig?.let { configJson ->
-            try {
-                scheduleConfig = gson.fromJson(configJson, ScheduleConfig::class.java)
-            } catch (e: Exception) {
-                android.util.Log.e("TaskEdit", "Failed to parse schedule config", e)
-            }
-        }
-    }
-    
-    private fun saveTask() {
-        val taskName = binding.etTaskName.text.toString().trim()
-        if (taskName.isEmpty()) {
-            binding.etTaskName.error = "请输入任务名称"
-            binding.etTaskName.requestFocus()
-            return
-        }
-        
-        val localFolder = binding.etLocalFolder.text.toString().trim()
-        if (localFolder.isEmpty()) {
-            binding.etLocalFolder.error = "请选择本地文件夹"
-            binding.etLocalFolder.requestFocus()
-            return
-        }
-        
-        val remoteFolder = binding.etRemoteFolder.text.toString().trim()
-        if (remoteFolder.isEmpty()) {
-            binding.etRemoteFolder.error = "请选择远程文件夹"
-            binding.etRemoteFolder.requestFocus()
-            return
-        }
-        
-        val userIndex = binding.spinnerUser.selectedItemPosition
-        if (userIndex < 0 || userIndex >= availableUsers.size) {
-            Toast.makeText(this, "请选择Samba用户", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        val triggerMode = TriggerMode.values()[binding.spinnerTriggerMode.selectedItemPosition]
-        
-        // 如果是定时模式，检查是否配置了调度
-        if (triggerMode == TriggerMode.SCHEDULED && scheduleConfig == null) {
-            Toast.makeText(this, "请配置定时计划", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        // 将定时配置转换为JSON
-        val scheduleConfigJson = if (triggerMode == TriggerMode.SCHEDULED && scheduleConfig != null) {
-            gson.toJson(scheduleConfig)
-        } else {
-            null
-        }
-        
-        val task = SyncTask(
-            taskId = editingTask?.taskId ?: UUID.randomUUID().toString(),
-            taskName = taskName,
-            associatedUserId = availableUsers[userIndex].userId,
-            localFolderPath = localFolder,
-            remoteFolderPath = remoteFolder,
-            syncDirection = SyncDirection.values()[binding.spinnerDirection.selectedItemPosition],
-            conflictStrategy = ConflictStrategy.values()[binding.spinnerConflictStrategy.selectedItemPosition],
-            compareStrategy = FileCompareStrategy.values()[binding.spinnerCompareStrategy.selectedItemPosition],
-            deleteSyncEnabled = binding.switchDeleteSync.isChecked,
-            incrementalSyncEnabled = binding.switchIncrementalSync.isChecked,
-            triggerMode = triggerMode,
-            scheduleConfig = scheduleConfigJson,
-            isEnabled = editingTask?.isEnabled ?: true,
-            createTime = editingTask?.createTime ?: System.currentTimeMillis(),
-            updateTime = System.currentTimeMillis()
-        )
-        
-        viewModel.saveTask(task)
-        Toast.makeText(this, "保存成功", Toast.LENGTH_SHORT).show()
-        finish()
-    }
-    
-    /**
-     * 选择本地文件夹
-     */
-    private fun selectLocalFolder() {
-        try {
-            localFolderPickerLauncher.launch(null)
-        } catch (e: Exception) {
-            Toast.makeText(this, "打开文件夹选择器失败: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
-    }
-    
-    /**
-     * 处理本地文件夹选择结果
-     */
-    private fun handleLocalFolderSelected(uri: Uri) {
-        try {
-            // 授予持久化访问权限
-            val takeFlags = Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
-            contentResolver.takePersistableUriPermission(uri, takeFlags)
-            
-            // 获取路径显示名称
-            val path = getPathFromUri(uri)
-            binding.etLocalFolder.setText(path)
-            
-        } catch (e: Exception) {
-            Toast.makeText(this, "选择文件夹失败: ${e.message}", Toast.LENGTH_SHORT).show()
-        }
-    }
-    
-    /**
-     * 从Uri获取可读路径
-     */
-    private fun getPathFromUri(uri: Uri): String {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                val docUri = DocumentsContract.buildDocumentUriUsingTree(
-                    uri,
-                    DocumentsContract.getTreeDocumentId(uri)
-                )
-                val path = DocumentsContract.getDocumentId(docUri)
-                    .split(":").getOrNull(1) ?: uri.toString()
-                
-                // 转换为绝对路径
-                when {
-                    path.startsWith("/") -> path
-                    path.matches(Regex("^[0-9A-F]{4}-[0-9A-F]{4}$")) -> {
-                        // SD卡标识，转换为路径
-                        "/storage/$path"
-                    }
-                    else -> {
-                        // 内部存储
-                        "${Environment.getExternalStorageDirectory()}/$path"
-                    }
-                }
-            } else {
-                uri.path ?: uri.toString()
-            }
-        } catch (e: Exception) {
-            uri.toString()
-        }
-    }
-    
-    /**
-     * 选择远程文件夹
-     */
-    private fun selectRemoteFolder() {
-        val userIndex = binding.spinnerUser.selectedItemPosition
-        if (userIndex < 0 || userIndex >= availableUsers.size) {
-            Toast.makeText(this, "请先选择Samba用户", Toast.LENGTH_SHORT).show()
-            return
-        }
-        
-        val selectedUser = availableUsers[userIndex]
-        
-        // 使用Intent打开文件浏览页面选择文件夹
-        val intent = Intent(this, RemoteFolderPickerActivity::class.java)
-        intent.putExtra("user_id", selectedUser.userId)
-        intent.putExtra("user_alias", selectedUser.userAlias)
-        intent.putExtra("server_address", selectedUser.serverAddress)
-        intent.putExtra("server_port", selectedUser.serverPort)
-        intent.putExtra("default_share_path", selectedUser.defaultSharePath ?: "")
-        intent.putExtra("current_path", binding.etRemoteFolder.text.toString())
-        startActivityForResult(intent, REQUEST_CODE_REMOTE_FOLDER)
-    }
-    
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_CODE_REMOTE_FOLDER && resultCode == Activity.RESULT_OK) {
-            val selectedPath = data?.getStringExtra("selected_path")
-            if (!selectedPath.isNullOrEmpty()) {
-                binding.etRemoteFolder.setText(selectedPath)
-            }
-        }
-    }
-    
-    /**
-     * 显示定时配置对话框
-     */
-    private fun showScheduleConfigDialog() {
-        val dialogBinding = DialogScheduleConfigBinding.inflate(layoutInflater)
-        
-        // 设置频率选项
-        val frequencies = arrayOf("每天", "每周", "每月")
-        val frequencyAdapter = ArrayAdapter(this, android.R.layout.simple_dropdown_item_1line, frequencies)
-        dialogBinding.spinnerFrequency.setAdapter(frequencyAdapter)
-        
-        // 加载现有配置
-        scheduleConfig?.let { config ->
-            dialogBinding.spinnerFrequency.setText(frequencies[config.frequency.ordinal], false)
-            dialogBinding.etScheduleTime.setText(config.scheduleTime)
-            
-            when (config.frequency) {
-                ScheduleFrequency.WEEKLY -> {
-                    dialogBinding.layoutWeekDays.visibility = View.VISIBLE
-                    config.weekDays?.forEach { day ->
-                        when (day) {
-                            1 -> dialogBinding.chipMonday.isChecked = true
-                            2 -> dialogBinding.chipTuesday.isChecked = true
-                            3 -> dialogBinding.chipWednesday.isChecked = true
-                            4 -> dialogBinding.chipThursday.isChecked = true
-                            5 -> dialogBinding.chipFriday.isChecked = true
-                            6 -> dialogBinding.chipSaturday.isChecked = true
-                            7 -> dialogBinding.chipSunday.isChecked = true
-                        }
-                    }
-                }
-                ScheduleFrequency.MONTHLY -> {
-                    dialogBinding.layoutMonthDay.visibility = View.VISIBLE
-                    dialogBinding.etMonthDay.setText(config.monthDay?.toString() ?: "1")
-                }
-                else -> {}
-            }
-            
-            dialogBinding.switchRequireWifi.isChecked = config.requireWiFi
-            dialogBinding.switchRequireCharging.isChecked = config.requireCharging
-            dialogBinding.switchRequireIdle.isChecked = config.requireIdle
-        }
-        
-        // 监听频率变化
-        dialogBinding.spinnerFrequency.setOnItemClickListener { _, _, position, _ ->
-            dialogBinding.layoutWeekDays.visibility = if (position == 1) View.VISIBLE else View.GONE
-            dialogBinding.layoutMonthDay.visibility = if (position == 2) View.VISIBLE else View.GONE
-        }
-        
-        // 时间选择
-        dialogBinding.etScheduleTime.setOnClickListener {
-            val calendar = Calendar.getInstance()
-            val hour = scheduleConfig?.scheduleTime?.split(":")?.getOrNull(0)?.toIntOrNull() ?: calendar.get(Calendar.HOUR_OF_DAY)
-            val minute = scheduleConfig?.scheduleTime?.split(":")?.getOrNull(1)?.toIntOrNull() ?: calendar.get(Calendar.MINUTE)
-            
-            TimePickerDialog(
-                this,
-                { _, selectedHour, selectedMinute ->
-                    dialogBinding.etScheduleTime.setText(String.format("%02d:%02d", selectedHour, selectedMinute))
-                },
-                hour,
-                minute,
-                true
-            ).show()
-        }
-        
-        // 显示对话框
-        MaterialAlertDialogBuilder(this)
-            .setTitle("配置定时计划")
-            .setView(dialogBinding.root)
-            .setPositiveButton("确定") { _, _ ->
+        b.testConnection.setOnClickListener {
+            val account = user ?: return@setOnClickListener
+            b.testConnection.isEnabled = false
+            lifecycleScope.launch {
                 try {
-                    val frequencyText = dialogBinding.spinnerFrequency.text.toString()
-                    val frequency = when (frequencyText) {
-                        "每天" -> ScheduleFrequency.DAILY
-                        "每周" -> ScheduleFrequency.WEEKLY
-                        "每月" -> ScheduleFrequency.MONTHLY
-                        else -> ScheduleFrequency.DAILY
-                    }
-                    
-                    val scheduleTime = dialogBinding.etScheduleTime.text.toString()
-                    if (scheduleTime.isEmpty()) {
-                        Toast.makeText(this, "请选择执行时间", Toast.LENGTH_SHORT).show()
-                        return@setPositiveButton
-                    }
-                    
-                    // 每周执行日期
-                    val weekDays = if (frequency == ScheduleFrequency.WEEKLY) {
-                        mutableListOf<Int>().apply {
-                            if (dialogBinding.chipMonday.isChecked) add(1)
-                            if (dialogBinding.chipTuesday.isChecked) add(2)
-                            if (dialogBinding.chipWednesday.isChecked) add(3)
-                            if (dialogBinding.chipThursday.isChecked) add(4)
-                            if (dialogBinding.chipFriday.isChecked) add(5)
-                            if (dialogBinding.chipSaturday.isChecked) add(6)
-                            if (dialogBinding.chipSunday.isChecked) add(7)
-                        }.takeIf { it.isNotEmpty() }
-                    } else null
-                    
-                    // 每月执行日期
-                    val monthDay = if (frequency == ScheduleFrequency.MONTHLY) {
-                        dialogBinding.etMonthDay.text.toString().toIntOrNull()?.coerceIn(1, 31)
-                    } else null
-                    
-                    scheduleConfig = ScheduleConfig(
-                        frequency = frequency,
-                        scheduleTime = scheduleTime,
-                        weekDays = weekDays,
-                        monthDay = monthDay,
-                        requireWiFi = dialogBinding.switchRequireWifi.isChecked,
-                        requireCharging = dialogBinding.switchRequireCharging.isChecked,
-                        requireIdle = dialogBinding.switchRequireIdle.isChecked
-                    )
-                    
-                    Toast.makeText(this, "定时配置已保存", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "配置失败: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
+                    model.report(when (val result = model.connections.testConnection(account)) {
+                        is ConnectionTestResult.Success -> "读取测试通过。${result.message}"
+                        is ConnectionTestResult.Failure -> {
+                            if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) MaterialAlertDialogBuilder(this@TaskEditActivity)
+                                .setTitle("未能读取 NAS 共享").setMessage(result.error).setNegativeButton("关闭", null)
+                                .setPositiveButton("修改此连接") { _, _ ->
+                                    ConnectionEditorDialog.create(account.userId).show(supportFragmentManager, "connection")
+                                }.show()
+                            result.error
+                        }
+                    })
+                } finally { b.testConnection.isEnabled = true }
             }
-            .setNegativeButton("取消", null)
-            .show()
+        }
+        b.pickLocal.setOnClickListener {
+            val request = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or Intent.FLAG_GRANT_PREFIX_URI_PERMISSION)
+            task?.localTreeUri?.let { request.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(it)) }
+            pickLocal.launch(request)
+        }
+        b.pickRemote.setOnClickListener {
+            val account = user ?: return@setOnClickListener
+            pickRemote.launch(Intent(this, RemoteFolderPickerActivity::class.java)
+                .putExtra("user_id", account.userId).putExtra("current_path", task?.remoteFolderPath))
+        }
+        b.toggleRules.setOnClickListener { setRulesOpen(!b.rules.isVisible) }
+        b.compare.setOnClickListener { task?.let { t -> choices("文件比对", arrayOf("快速比对", "标准比对", "严格摘要比对"), t.compareStrategy.ordinal) {
+            model.edit(t.copy(compareStrategy = FileCompareStrategy.values()[it]))
+        } } }
+        b.conflict.setOnClickListener { task?.let { t -> choices("冲突处理", resources.getStringArray(R.array.conflict_strategies), t.conflictStrategy.ordinal) {
+            model.edit(t.copy(conflictStrategy = ConflictStrategy.values()[it]))
+        } } }
+        b.trigger.setOnClickListener { task?.let { t -> choices("触发方式", resources.getStringArray(R.array.trigger_modes), t.triggerMode.ordinal) {
+            model.edit(t.copy(triggerMode = TriggerMode.values()[it]))
+        } } }
+        b.deletes.setOnCheckedChangeListener { _, value -> if (!rendering) task?.let { model.edit(it.copy(deleteSyncEnabled = value)) } }
+        b.incremental.setOnCheckedChangeListener { _, value -> if (!rendering) task?.let { model.edit(it.copy(incrementalSyncEnabled = value)) } }
+        b.schedule.setOnClickListener { ScheduleEditorDialog.create(task?.scheduleConfig).show(supportFragmentManager, "schedule") }
+        supportFragmentManager.setFragmentResultListener(ScheduleEditorDialog.RESULT, this) { _, data ->
+            task?.let { model.edit(it.copy(scheduleConfig = data.getString("config"))) }
+        }
+        b.next.setOnClickListener {
+            val draft = task ?: return@setOnClickListener
+            if (model.screen.value.step == 0) {
+                WindowCompat.getInsetsController(window, b.root).hide(WindowInsetsCompat.Type.ime())
+                b.name.clearFocus()
+                if (draft.taskName.isBlank()) model.edit(draft.copy(taskName = getString(when (draft.syncDirection) {
+                    SyncDirection.LOCAL_TO_REMOTE -> R.string.direction_backup
+                    SyncDirection.REMOTE_TO_LOCAL -> R.string.direction_download
+                    SyncDirection.BIDIRECTIONAL -> R.string.direction_both
+                })))
+                model.step(1)
+            } else {
+                val error = model.rootsError(draft)
+                if (error != null) model.report(error)
+                else if (user?.isEnabled != true) model.report("请选择已启用的 NAS 连接。")
+                else model.step(2)
+            }
+        }
+        b.back.setOnClickListener { back() }
+        b.scan.setOnClickListener { model.preview() }
+        b.save.setOnClickListener { model.save(false) }
+        b.execute.setOnClickListener { model.save(true) }
+        b.retrySchedule.setOnClickListener { model.retrySchedule() }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) { combine(model.screen, model.users) { state, users -> state to users }.collect { (state, users) -> render(state, users) } }
+        }
+    }
+
+    private fun chooseConnection() {
+        val choices = model.users.value.filter { it.isEnabled }
+        if (choices.isEmpty()) { ConnectionEditorDialog.create().show(supportFragmentManager, "connection"); return }
+        MaterialAlertDialogBuilder(this).setTitle(R.string.choose_connection).setItems(choices.map { it.userAlias }.toTypedArray()) { _, index ->
+            val selected = choices[index]
+            task?.let { if (selected.userId != it.associatedUserId) model.edit(it.copy(associatedUserId = selected.userId,
+                remoteFolderPath = selected.defaultSharePath.orEmpty())) }
+        }.apply {
+            user?.let { current -> setNeutralButton("编辑当前连接") { _, _ ->
+                ConnectionEditorDialog.create(current.userId).show(supportFragmentManager, "connection")
+            } }
+        }.show()
+    }
+
+    private fun choices(title: String, entries: Array<String>, current: Int, selected: (Int) -> Unit) {
+        MaterialAlertDialogBuilder(this).setTitle(title).setSingleChoiceItems(entries, current) { dialog, index ->
+            selected(index); dialog.dismiss()
+        }.show()
+    }
+
+    private fun twoLines(title: String, detail: String) = buildSpannedString {
+        append(title)
+        append('\n')
+        inSpans(RelativeSizeSpan(0.83f), ForegroundColorSpan(getColor(R.color.ui_text_muted)), TypefaceSpan("sans-serif")) {
+            append(detail)
+        }
+    }
+
+    private fun describeField(row: View, label: TextView, value: TextView) {
+        ViewCompat.setAccessibilityDelegate(row, object : AccessibilityDelegateCompat() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfoCompat) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Button::class.java.name
+                info.text = value.text
+                info.contentDescription = "${label.text}，${value.text}"
+            }
+        })
+    }
+
+    private fun setRulesOpen(open: Boolean) {
+        b.rules.isVisible = open
+        val chevron = if (open) R.drawable.wizard_icon_collapse else R.drawable.wizard_icon_expand
+        b.toggleRules.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.wizard_icon_sliders, 0, chevron, 0)
+        ViewCompat.setStateDescription(b.toggleRules, getString(if (open) R.string.wizard_expanded else R.string.wizard_collapsed))
+    }
+
+    private fun renderStep(step: Int) {
+        b.stepLabel.text = getString(R.string.wizard_step_count, step + 1)
+        b.stepLabel.contentDescription = getString(R.string.wizard_step_spoken, step + 1)
+        b.heading.setText(listOf(R.string.wizard_direction, R.string.wizard_roots, R.string.wizard_preview)[step])
+        val bars = listOf(b.directionBar, b.foldersBar, b.previewBar)
+        val labels = listOf(b.directionStep, b.foldersStep, b.previewStep)
+        bars.forEachIndexed { index, bar ->
+            bar.backgroundTintList = ColorStateList.valueOf(getColor(if (index <= step) R.color.ui_accent else R.color.ui_border))
+            labels[index].setTextColor(getColor(if (index == step) R.color.ui_accent else R.color.ui_text_muted))
+        }
+    }
+
+    private fun orderEndpoints(container: LinearLayout, first: View, second: View) {
+        if (container.getChildAt(0) == first) return
+        container.removeView(first)
+        container.removeView(second)
+        container.addView(first, 0)
+        container.addView(second)
+    }
+
+    private fun renderEndpoints(t: SyncTask, account: SambaUser?) {
+        val local = getString(R.string.local_folder_label)
+        val remote = getString(R.string.remote_folder_label)
+        val download = t.syncDirection == SyncDirection.REMOTE_TO_LOCAL
+        val both = t.syncDirection == SyncDirection.BIDIRECTIONAL
+        b.localLabel.text = if (both) local else getString(if (download) R.string.wizard_target_folder else R.string.wizard_source_folder, local)
+        b.remoteLabel.text = if (both) remote else getString(if (download) R.string.wizard_source_folder else R.string.wizard_target_folder, remote)
+        b.localName.text = t.localFolderPath.ifBlank { getString(R.string.no_phone) }
+        b.remoteName.text = t.remoteFolderPath.ifBlank {
+            getString(if (account?.isEnabled == true) R.string.no_nas else R.string.wizard_choose_connection_first)
+        }
+        b.connectionName.text = when {
+            account == null -> getString(R.string.choose_connection)
+            account.isEnabled -> account.userAlias
+            else -> getString(R.string.wizard_inactive_account, account.userAlias)
+        }
+        b.pickRemote.isEnabled = account?.isEnabled == true
+        b.testConnection.isEnabled = account?.isEnabled == true
+        orderEndpoints(b.folderFields, if (download) b.pickRemote else b.pickLocal, if (download) b.pickLocal else b.pickRemote)
+
+        b.rootsSummary.text = t.taskName
+        b.previewRoute.text = t.syncDirection.label()
+        b.previewLocalLabel.text = b.localLabel.text
+        b.previewRemoteLabel.text = b.remoteLabel.text
+        b.previewLocalName.text = b.localName.text
+        b.previewRemoteName.text = listOfNotNull(account?.userAlias, b.remoteName.text.toString()).joinToString(" · ")
+        orderEndpoints(b.previewEndpoints, if (download) b.previewRemoteRow else b.previewLocalRow,
+            if (download) b.previewLocalRow else b.previewRemoteRow)
+    }
+
+    private fun render(s: EditorScreen, accounts: List<SambaUser>) {
+        if (s.completed) {
+            if (isFinishing) return
+            Toast.makeText(this, s.message.ifBlank { if (s.runId == null) "任务已保存" else "本次运行已登记" }, Toast.LENGTH_SHORT).show()
+            s.runId?.let { startActivity(SyncDetailActivity.intent(this, it)) }
+            setResult(RESULT_OK)
+            finish()
+            return
+        }
+        val messageChanged = b.status.text.toString() != s.message
+        if (messageChanged) b.status.text = s.message
+        b.status.isVisible = s.message.isNotBlank()
+        b.progress.isVisible = s.busy || (s.task == null && s.message.isBlank())
+        b.feedback.isVisible = b.status.isVisible || b.progress.isVisible
+        b.next.isVisible = s.task != null && s.step < 2
+        b.next.isEnabled = !s.busy
+        b.back.isVisible = s.task != null && s.step > 0
+        b.back.isEnabled = !s.busy
+        b.stepDirection.isVisible = s.task != null && s.step == 0
+        b.stepRoots.isVisible = s.task != null && s.step == 1
+        b.stepPreview.isVisible = s.task != null && s.step == 2
+        b.save.isVisible = !s.schedulePending && (s.step == 2 || (s.step == 0 && model.isNameEdit(s.task)))
+        b.execute.isVisible = s.step == 2 && !s.schedulePending
+        b.save.isEnabled = !s.busy
+        b.execute.isEnabled = !s.busy && s.plan != null && s.plan.none { TaskEditViewModel.requiresChoice(it.action) && it.relativePath !in s.choices }
+        b.scan.isEnabled = !s.busy
+        b.retrySchedule.isVisible = s.schedulePending
+        b.retrySchedule.isEnabled = !s.busy
+        val t = s.task ?: return
+        rendering = true
+        val account = accounts.firstOrNull { it.userId == t.associatedUserId }
+        if (previousStep != s.step) renderStep(s.step)
+        if (b.name.text.toString() != t.taskName) b.name.setText(t.taskName)
+        b.directions.check(listOf(R.id.backup, R.id.download, R.id.both)[t.syncDirection.ordinal])
+        renderEndpoints(t, account)
+        b.compare.text = twoLines(getString(R.string.rules_compare), listOf("快速比对", "标准比对", "严格摘要比对")[t.compareStrategy.ordinal])
+        b.conflict.text = twoLines(getString(R.string.rules_conflict), resources.getStringArray(R.array.conflict_strategies)[t.conflictStrategy.ordinal])
+        b.deletes.isChecked = t.deleteSyncEnabled
+        b.incremental.isChecked = t.incrementalSyncEnabled
+        b.trigger.text = twoLines(getString(R.string.schedule_mode), resources.getStringArray(R.array.trigger_modes)[t.triggerMode.ordinal])
+        b.schedule.isVisible = t.triggerMode == TriggerMode.SCHEDULED
+        b.schedule.text = t.scheduleConfig?.let { runCatching { model.gsonCodec.fromJson(it, ScheduleConfig::class.java).scheduleTime }.getOrNull() }?.let { "$it · 更改运行时间与条件" }
+            ?: getString(R.string.configure_schedule)
+        b.planSummary.isVisible = s.plan != null || !s.busy
+        if (s.step == 2 && (lastPlan !== s.plan || lastChoices != s.choices || previousStep != s.step)) renderGroups(s)
+        if (previousStep != s.step) {
+            b.scroll.post { b.scroll.scrollTo(0, 0) }
+            if (previousStep >= 0) b.heading.announceForAccessibility(b.heading.text)
+        } else if (messageChanged && b.status.isVisible) {
+            b.scroll.post { b.scroll.smoothScrollTo(0, b.feedback.top) }
+        }
+        previousStep = s.step
+        rendering = false
+    }
+
+    private fun renderGroups(s: EditorScreen) {
+        lastPlan = s.plan
+        lastChoices = s.choices
+        b.planGroups.removeAllViews()
+        val plan = s.plan.orEmpty()
+        val undecided = plan.count { TaskEditViewModel.requiresChoice(it.action) && it.relativePath !in s.choices }
+        b.planSummary.text = when {
+            s.plan == null -> getString(R.string.wizard_no_review)
+            plan.isEmpty() -> getString(R.string.plan_empty)
+            undecided > 0 -> getString(R.string.wizard_reviewed, plan.size) + " · " + getString(R.string.wizard_unresolved, undecided)
+            else -> getString(R.string.wizard_reviewed, plan.size)
+        }
+        b.planGroups.isVisible = plan.isNotEmpty()
+        val groups = plan.groupBy { it.line().group }.entries
+            .sortedBy { (_, rows) -> if (TaskEditViewModel.requiresChoice(rows.first().action)) 0 else 1 }
+        for ((index, group) in groups.withIndex()) {
+            val (name, rows) = group
+            val pending = rows.count { TaskEditViewModel.requiresChoice(it.action) && it.relativePath !in s.choices }
+            val count = getString(R.string.wizard_group_count, name, rows.size)
+            val title = if (pending > 0) "$count，" + getString(R.string.wizard_unresolved, pending) else count
+            val sample = if (rows.size == 1) rows.first().relativePath else getString(R.string.wizard_group_files, rows.first().relativePath)
+            val icon = when (rows.first().action) {
+                "DELETE_LOCAL", "DELETE_REMOTE" -> R.drawable.wizard_icon_delete
+                "CONFLICT" -> R.drawable.wizard_icon_warning
+                "UPLOAD" -> R.drawable.wizard_icon_backup
+                "DOWNLOAD" -> R.drawable.wizard_icon_download
+                "KEEP_BOTH" -> R.drawable.wizard_icon_both
+                else -> R.drawable.wizard_icon_folder
+            }
+            if (index != 0) layoutInflater.inflate(R.layout.wizard_row_divider, b.planGroups, true)
+            val button = layoutInflater.inflate(R.layout.wizard_plan_group, b.planGroups, false) as Button
+            button.text = twoLines(title, sample)
+            button.setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, R.drawable.wizard_icon_chevron, 0)
+            button.setOnClickListener { showGroup(count, rows) }
+            b.planGroups.addView(button)
+        }
+    }
+
+    private fun showGroup(title: String, rows: List<PlannedFile>) {
+        val s = model.screen.value
+        val draft = s.task ?: return
+        val labels = rows.map { row ->
+            val choice = s.choices[row.relativePath]
+            if (choice == null) row.relativePath else twoLines(row.relativePath, row.line().choiceLabel(choice, draft.syncDirection))
+        }
+        MaterialAlertDialogBuilder(this).setTitle(title)
+            .setAdapter(ArrayAdapter(this, R.layout.wizard_plan_file, labels)) { _, index ->
+                val row = rows[index]
+                val line = row.line(s.choices[row.relativePath])
+                val phone = line.localRoot ?: draft.localFolderPath
+                val nas = listOfNotNull(user?.userAlias, line.remoteRoot ?: draft.remoteFolderPath).joinToString(" ")
+                showPlanItem(this, line, phone, nas, draft.syncDirection, TaskEditViewModel.requiresChoice(row.action)) { choice ->
+                    model.choose(row.relativePath, choice)
+                }
+            }.setNegativeButton("关闭", null).show()
+    }
+
+    private fun back() {
+        val s = model.screen.value
+        if (s.task == null) { finish(); return }
+        if (s.busy) {
+            model.cancelScan()
+            return
+        }
+        if (s.step > 0) model.step(s.step - 1)
+        else MaterialAlertDialogBuilder(this).setTitle("退出同步编辑？").setNegativeButton("继续编辑", null)
+            .setPositiveButton("放弃草稿") { _, _ -> model.discard(); finish() }.show()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("rulesOpen", b.rules.isVisible)
+    }
+
+    companion object {
+        const val EXTRA_TASK_ID = "task_id"
+        const val EXTRA_STEP = "editor_step"
+
+        fun createIntent(context: Context) = Intent(context, TaskEditActivity::class.java)
+
+        fun editIntent(context: Context, taskId: String, step: Int = 0): Intent {
+            require(taskId.isNotBlank() && step in 0..2)
+            return Intent(context, TaskEditActivity::class.java).putExtra(EXTRA_TASK_ID, taskId).putExtra(EXTRA_STEP, step)
+        }
     }
 }

@@ -1,135 +1,48 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:padding="16dp">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/user_config"
-            android:textSize="20sp"
-            android:textStyle="bold"
-            android:layout_marginBottom="16dp" />
-
-        <!-- 用户别名 -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/user_alias"
-            android:layout_marginBottom="12dp">
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etUserAlias"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- 服务器地址 -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/user_server_address"
-            android:layout_marginBottom="12dp">
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etServerAddress"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- 端口 -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/user_port"
-            android:layout_marginBottom="12dp">
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etPort"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="number"
-                android:text="445" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- 匿名访问 -->
-        <com.google.android.material.switchmaterial.SwitchMaterial
-            android:id="@+id/switchAnonymous"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:text="@string/user_anonymous"
-            android:layout_marginBottom="12dp" />
-
-        <!-- 登录账号 -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilLoginAccount"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/user_login_account"
-            android:layout_marginBottom="12dp">
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etLoginAccount"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- 密码 -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:id="@+id/tilPassword"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/user_password"
-            android:layout_marginBottom="12dp"
-            app:endIconMode="password_toggle">
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etPassword"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="textPassword" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- 默认共享路径 -->
-        <com.google.android.material.textfield.TextInputLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:hint="@string/user_default_share_path"
-            android:layout_marginBottom="16dp">
-            <com.google.android.material.textfield.TextInputEditText
-                android:id="@+id/etDefaultSharePath"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:inputType="text" />
-        </com.google.android.material.textfield.TextInputLayout>
-
-        <!-- 按钮 -->
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="end">
-
-            <Button
-                android:id="@+id/btnCancel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/cancel"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_marginEnd="8dp" />
-
-            <Button
-                android:id="@+id/btnSave"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/save" />
-
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+    <TextView android:id="@+id/connectionTitle" style="@style/UiBodyTitle" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:paddingStart="20dp" android:paddingEnd="20dp" android:paddingTop="20dp"
+        android:textSize="22sp" android:text="@string/ui_connections_add" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_weight="1" android:scrollbars="vertical">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+            android:paddingHorizontal="20dp" android:paddingTop="10dp">
+            <com.google.android.material.textfield.TextInputLayout style="@style/UiConnectionInput" android:hint="连接名称" >
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/etUserAlias" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:singleLine="true" android:inputType="text"  />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.textfield.TextInputLayout style="@style/UiConnectionInput" android:hint="服务器地址" >
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/etServerAddress" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:singleLine="true" android:inputType="textUri"  />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.textfield.TextInputLayout style="@style/UiConnectionInput" android:hint="共享名称或路径" >
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/etDefaultSharePath" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:singleLine="true" android:inputType="textNoSuggestions"  />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.textfield.TextInputLayout style="@style/UiConnectionInput" android:hint="SMB 端口" >
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/etPort" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:singleLine="true" android:inputType="number" android:text="445" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.materialswitch.MaterialSwitch android:id="@+id/switchAnonymous" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:minHeight="50dp" android:text="@string/user_anonymous" />
+            <com.google.android.material.textfield.TextInputLayout style="@style/UiConnectionInput" android:id="@+id/tilLoginAccount" android:hint="登录账号" >
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/etLoginAccount" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:singleLine="true" android:inputType="textNoSuggestions"  />
+            </com.google.android.material.textfield.TextInputLayout>
+            <com.google.android.material.textfield.TextInputLayout style="@style/UiConnectionInput" android:id="@+id/tilPassword" android:hint="密码" app:endIconMode="password_toggle">
+                <com.google.android.material.textfield.TextInputEditText android:id="@+id/etPassword" android:layout_width="match_parent"
+                    android:layout_height="wrap_content" android:singleLine="true" android:inputType="textPassword" android:saveEnabled="false" android:importantForAutofill="noExcludeDescendants" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <CheckBox android:id="@+id/requireEncryption" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:minHeight="48dp" android:text="@string/encryption_required" />
+            <TextView android:id="@+id/feedback" style="@style/WorkflowText" android:textColor="@color/ui_danger" android:accessibilityLiveRegion="polite" />
         </LinearLayout>
-
+    </ScrollView>
+    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/ui_rule" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginHorizontal="16dp"
+        android:layout_marginVertical="6dp" android:orientation="horizontal" android:gravity="end|center_vertical">
+        <com.google.android.material.button.MaterialButton android:id="@+id/btnCancel" style="@style/UiTextAction" android:text="@string/cancel" />
+        <com.google.android.material.button.MaterialButton android:id="@+id/btnSave" style="@style/WorkflowPrimary"
+            android:layout_width="wrap_content" android:layout_marginStart="8dp" android:text="@string/save" />
     </LinearLayout>
-
-</ScrollView>
+</LinearLayout>

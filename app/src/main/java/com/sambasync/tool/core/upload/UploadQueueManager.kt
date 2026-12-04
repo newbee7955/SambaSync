@@ -1,328 +1,154 @@
 package com.sambasync.tool.core.upload
 
-import android.util.Log
+import android.net.Uri
 import androidx.work.*
+import com.sambasync.tool.core.samba.SmbEndpoint
+import com.sambasync.tool.core.samba.SyncRemoteStore
+import com.sambasync.tool.core.storage.LocalSyncStore
+import com.sambasync.tool.core.storage.ReviewRequiredException
 import com.sambasync.tool.data.model.UploadStatus
 import com.sambasync.tool.data.model.UploadTask
 import com.sambasync.tool.data.repository.UploadTaskRepository
 import com.sambasync.tool.worker.UploadWorker
-import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.io.InputStream
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/**
- * 上传队列管理器
- * 负责管理上传任务的添加、暂停、恢复、取消等操作
- */
+/** Serialize cancellation against actual publication. A second Worker cannot resume beside the first. */
+@Singleton
+class QueueFence @Inject constructor() {
+    private val writers = Array(64) { Mutex() }
+    private val actions = Array(64) { Mutex() }
+    private fun key(id: String) = (id.hashCode() and Int.MAX_VALUE) % writers.size
+    suspend fun <T> run(id: String, block: suspend () -> T) = writers[key(id)].withLock { block() }
+    suspend fun <T> action(id: String, block: suspend () -> T) = actions[key(id)].withLock { block() }
+}
+
 @Singleton
 class UploadQueueManager @Inject constructor(
-    private val workManager: WorkManager,
-    private val uploadTaskRepository: UploadTaskRepository
+    private val workManager: WorkManager, private val tasks: UploadTaskRepository,
+    private val inputs: QueueInputStore, private val remote: SyncRemoteStore,
+    private val local: LocalSyncStore, private val fence: QueueFence
 ) {
-    companion object {
-        private const val TAG = "UploadQueueManager"
-        private const val WORK_TAG_UPLOAD = "upload_task"
+    suspend fun addToQueue(localFilePath: String, remoteFilePath: String, userId: String): String = withContext(Dispatchers.IO) {
+        val file = inputs.selectedFile(localFilePath)
+        upload(remoteFilePath, file.name, userId, file.length()) { inputs.selectedFile(localFilePath).inputStream() }
     }
 
-    /**
-     * 添加上传任务到队列
-     * @param localFilePath 本地文件路径
-     * @param remoteFilePath 远程文件路径
-     * @param userId 用户ID
-     * @return 任务ID
-     */
-    suspend fun addToQueue(
-        localFilePath: String,
-        remoteFilePath: String,
-        userId: String
-    ): String {
-        // 验证文件
-        val localFile = File(localFilePath)
-        if (!localFile.exists()) {
-            throw IllegalArgumentException("本地文件不存在: $localFilePath")
-        }
-        if (!localFile.canRead()) {
-            throw IllegalArgumentException("无法读取本地文件: $localFilePath")
+    suspend fun addUriToQueue(uri: Uri, displayName: String, remoteFilePath: String, userId: String): String =
+        withContext(Dispatchers.IO) {
+            require(uri.scheme == "content") { "请选择系统文档" }
+            upload(remoteFilePath, displayName, userId, inputs.uriSize(uri)) { inputs.openUri(uri) }
         }
 
-        // 创建上传任务记录
-        val taskId = UUID.randomUUID().toString()
-        val uploadTask = UploadTask(
-            taskId = taskId,
-            localFilePath = localFilePath,
-            remoteFilePath = remoteFilePath,
-            userId = userId,
-            fileName = localFile.name,
-            fileSize = localFile.length(),
-            status = UploadStatus.PENDING,
-            createTime = System.currentTimeMillis()
-        )
-
-        // 保存到数据库
-        uploadTaskRepository.insertTask(uploadTask)
-
-        // 创建WorkManager任务
-        val workRequest = OneTimeWorkRequestBuilder<UploadWorker>()
-            .setInputData(
-                workDataOf(UploadWorker.KEY_TASK_ID to taskId)
-            )
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(NetworkType.CONNECTED)
-                    .build()
-            )
-            .addTag(WORK_TAG_UPLOAD)
-            .addTag("${WORK_TAG_UPLOAD}_$taskId")
-            .build()
-
-        // 使用 enqueueUniqueWork 确保可以通过 cancelUniqueWork 正确取消
-        workManager.enqueueUniqueWork(
-            getUniqueWorkName(taskId),
-            ExistingWorkPolicy.KEEP,
-            workRequest
-        )
-
-        Log.i(TAG, "已添加上传任务: ${uploadTask.fileName}, 任务ID: $taskId")
-        return taskId
+    private suspend fun upload(path: String, displayName: String, userId: String, size: Long?, open: () -> InputStream): String {
+        SmbEndpoint.validateName(displayName)
+        val a = remote.access(userId, path)
+        if (a.path.isEmpty() || a.store.stat(a.path) != null) throw ReviewRequiredException("目标已存在，请修改名称后另存")
+        val id = UUID.randomUUID().toString()
+        val (file, proof) = inputs.stage(id, size, open)
+        val task = UploadTask(taskId = id, localFilePath = file.absolutePath, remoteFilePath = a.session.endpoint.resolve(path),
+            fileName = displayName, fileSize = proof.bytes, userId = userId, credentialVersion = a.session.user.credentialVersion,
+            sourceSha256 = proof.sha256, endpointIdentity = a.store.identity)
+        // A cancellation during the Room insert can be ambiguous. Startup collects unreferenced owned files.
+        tasks.insertTask(task)
+        schedule(id)
+        return id
     }
 
-    /**
-     * 批量添加上传任务
-     * @param filePaths 文件路径列表（本地路径 -> 远程路径）
-     * @param userId 用户ID
-     * @return 任务ID列表
-     */
-    suspend fun addMultipleToQueue(
-        filePaths: List<Pair<String, String>>,
-        userId: String
-    ): List<String> {
-        val taskIds = mutableListOf<String>()
-        filePaths.forEach { (localPath, remotePath) ->
+    suspend fun addDownloadToQueue(remoteFilePath: String, displayName: String, treeUri: Uri, userId: String): String =
+        withContext(Dispatchers.IO) {
+            val a = remote.access(userId, remoteFilePath)
+            val entry = a.store.stat(a.path) ?: throw ReviewRequiredException("远端文件已移除")
+            if (entry.isDirectory || entry.identity == null || entry.size < 0) throw ReviewRequiredException("无法确认下载源")
+            val tree = local.open(treeUri.toString(), requireWrite = true)
+            val name = SmbEndpoint.validateName(displayName)
+            if (tree.stat(name) != null) throw ReviewRequiredException("下载目录中有同名文件，请修改名称后另存")
+            val task = UploadTask(userId = userId, localFilePath = "", remoteFilePath = a.session.endpoint.resolve(remoteFilePath),
+                fileName = name, fileSize = entry.size, credentialVersion = a.session.user.credentialVersion,
+                transferDirection = "DOWNLOAD", localTreeUri = treeUri.toString(), sourceVersion = entry.queueVersion(),
+                endpointIdentity = a.store.identity + "|" + tree.identity)
+            tasks.insertTask(task)
+            schedule(task.taskId)
+            task.taskId
+        }
+
+    suspend fun addMultipleToQueue(filePaths: List<Pair<String, String>>, userId: String): List<String> =
+        filePaths.map { (localPath, remotePath) -> addToQueue(localPath, remotePath, userId) }
+
+    private suspend fun schedule(id: String) {
+        // Local-only Wi-Fi and adb loopback can reach SMB without Android's validated-Internet capability.
+        val request = OneTimeWorkRequestBuilder<UploadWorker>().setInputData(workDataOf(UploadWorker.KEY_TASK_ID to id))
+            .addTag("upload_task").build()
+        workManager.enqueueUniqueWork(UploadWorker.WORK_NAME_PREFIX + id, ExistingWorkPolicy.KEEP, request).await()
+    }
+
+    suspend fun recover() = withContext(Dispatchers.IO) {
+        val rows = tasks.getAllTasks().first()
+        inputs.recover(rows.filter { it.status !in terminal }.mapTo(mutableSetOf()) { it.taskId })
+        rows.filter { it.status in terminal }.forEach(inputs::release)
+        for (task in tasks.unfinished()) {
+            if (task.credentialVersion == null || task.endpointIdentity == null) {
+                tasks.transition(task.taskId, task.status, UploadStatus.FAILED, "旧任务缺少来源凭据，请重新选择文件")
+            } else schedule(task.taskId)
+        }
+        // Cancellation can arrive after the server acknowledged the submit but before Room recorded it.
+        // Check receipts only. A stopped job must never publish a fresh file during reconciliation.
+        for (task in rows.filter { it.commitIntent && it.status in setOf(UploadStatus.PAUSED, UploadStatus.CANCELLED) }) {
+            val hash = task.sourceSha256 ?: continue
+            val version = task.credentialVersion ?: continue
             try {
-                val taskId = addToQueue(localPath, remotePath, userId)
-                taskIds.add(taskId)
-            } catch (e: Exception) {
-                Log.e(TAG, "添加上传任务失败: $localPath", e)
-            }
-        }
-        return taskIds
-    }
-
-    /**
-     * 暂停上传
-     * @param taskId 任务ID
-     */
-    suspend fun pauseUpload(taskId: String) {
-        try {
-            val task = uploadTaskRepository.getTaskById(taskId)
-            if (task == null) {
-                Log.w(TAG, "任务不存在: $taskId")
-                return
-            }
-
-            // 先更新状态为暂停，这样 Worker 收到取消信号时能正确判断
-            uploadTaskRepository.updateTaskStatus(taskId, UploadStatus.PAUSED)
-
-            // 再取消WorkManager任务
-            workManager.cancelUniqueWork(getUniqueWorkName(taskId))
-
-            Log.i(TAG, "已暂停上传: ${task.fileName}")
-        } catch (e: Exception) {
-            Log.e(TAG, "暂停上传失败: $taskId", e)
-            throw e
+                val a = remote.access(task.userId, task.remoteFilePath, version)
+                val download = task.transferDirection == "DOWNLOAD"
+                val dest = if (download) local.open(task.localTreeUri, requireWrite = false) else a.store
+                val identity = if (download) a.store.identity + "|" + dest.identity else dest.identity
+                if (identity == task.endpointIdentity && dest.committed(if (download) task.fileName else a.path, task.taskId, hash))
+                    tasks.finishVerified(task.taskId)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { /* Keep the durable intent for a later network/permission recovery. */ }
         }
     }
 
-    /**
-     * 恢复上传（断点续传）
-     * @param taskId 任务ID
-     */
-    suspend fun resumeUpload(taskId: String) {
-        try {
-            val task = uploadTaskRepository.getTaskById(taskId)
-            if (task == null) {
-                Log.w(TAG, "任务不存在: $taskId")
-                return
-            }
-
-            if (task.status != UploadStatus.PAUSED && task.status != UploadStatus.FAILED) {
-                Log.w(TAG, "任务状态不允许恢复: ${task.status}")
-                return
-            }
-
-            // 更新状态为待执行
-            uploadTaskRepository.updateTaskStatus(taskId, UploadStatus.PENDING)
-
-            // 重新创建WorkManager任务
-            val workRequest = OneTimeWorkRequestBuilder<UploadWorker>()
-                .setInputData(
-                    workDataOf(UploadWorker.KEY_TASK_ID to taskId)
-                )
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build()
-                )
-                .addTag(WORK_TAG_UPLOAD)
-                .addTag("${WORK_TAG_UPLOAD}_$taskId")
-                .build()
-
-            // 使用 enqueueUniqueWork 确保可以通过 cancelUniqueWork 正确取消
-            workManager.enqueueUniqueWork(
-                getUniqueWorkName(taskId),
-                ExistingWorkPolicy.REPLACE,
-                workRequest
-            )
-
-            Log.i(TAG, "已恢复上传: ${task.fileName}, 从 ${task.transferredBytes} 字节续传")
-        } catch (e: Exception) {
-            Log.e(TAG, "恢复上传失败: $taskId", e)
-            throw e
-        }
+    private suspend fun stop(id: String, status: UploadStatus) = fence.action(id) {
+        val task = tasks.getTaskById(id) ?: return@action
+        if (task.status in terminal || !tasks.transition(id, task.status, status)) return@action
+        workManager.cancelUniqueWork(UploadWorker.WORK_NAME_PREFIX + id).await()
+        if (status == UploadStatus.CANCELLED && !task.commitIntent) inputs.release(task)
     }
 
-    /**
-     * 取消上传
-     * @param taskId 任务ID
-     */
-    suspend fun cancelUpload(taskId: String) {
-        try {
-            val task = uploadTaskRepository.getTaskById(taskId)
-            if (task == null) {
-                Log.w(TAG, "任务不存在: $taskId")
-                return
-            }
+    suspend fun pauseUpload(taskId: String) = stop(taskId, UploadStatus.PAUSED)
+    suspend fun cancelUpload(taskId: String) = stop(taskId, UploadStatus.CANCELLED)
 
-            // 取消WorkManager任务
-            workManager.cancelUniqueWork(getUniqueWorkName(taskId))
-            
-            // 更新状态为已取消
-            uploadTaskRepository.updateTaskStatus(taskId, UploadStatus.CANCELLED)
-            
-            Log.i(TAG, "已取消上传: ${task.fileName}")
-        } catch (e: Exception) {
-            Log.e(TAG, "取消上传失败: $taskId", e)
-            throw e
-        }
+    suspend fun resumeUpload(taskId: String) = fence.action(taskId) {
+        val task = tasks.getTaskById(taskId) ?: return@action
+        if (task.status !in setOf(UploadStatus.PAUSED, UploadStatus.FAILED)) return@action
+        if (tasks.transition(taskId, task.status, UploadStatus.PENDING)) schedule(taskId)
     }
+    suspend fun retryUpload(taskId: String) = resumeUpload(taskId)
 
-    /**
-     * 重试上传
-     * @param taskId 任务ID
-     */
-    suspend fun retryUpload(taskId: String) {
-        try {
-            val task = uploadTaskRepository.getTaskById(taskId)
-            if (task == null) {
-                Log.w(TAG, "任务不存在: $taskId")
-                return
-            }
-
-            if (task.status != UploadStatus.FAILED) {
-                Log.w(TAG, "任务状态不允许重试: ${task.status}")
-                return
-            }
-
-            // 重置重试次数和传输字节数
-            uploadTaskRepository.updateTaskStatus(taskId, UploadStatus.PENDING)
-            uploadTaskRepository.updateTaskProgress(taskId, 0)
-
-            // 创建新的WorkManager任务
-            val workRequest = OneTimeWorkRequestBuilder<UploadWorker>()
-                .setInputData(
-                    workDataOf(UploadWorker.KEY_TASK_ID to taskId)
-                )
-                .setConstraints(
-                    Constraints.Builder()
-                        .setRequiredNetworkType(NetworkType.CONNECTED)
-                        .build()
-                )
-                .addTag(WORK_TAG_UPLOAD)
-                .addTag("${WORK_TAG_UPLOAD}_$taskId")
-                .build()
-
-            // 使用 enqueueUniqueWork 确保可以通过 cancelUniqueWork 正确取消
-            workManager.enqueueUniqueWork(
-                getUniqueWorkName(taskId),
-                ExistingWorkPolicy.REPLACE,
-                workRequest
-            )
-
-            Log.i(TAG, "已重试上传: ${task.fileName}")
-        } catch (e: Exception) {
-            Log.e(TAG, "重试上传失败: $taskId", e)
-            throw e
-        }
-    }
-
-    /**
-     * 删除上传任务
-     * @param taskId 任务ID
-     */
     suspend fun deleteUploadTask(taskId: String) {
-        try {
-            // 先取消任务
-            workManager.cancelUniqueWork(getUniqueWorkName(taskId))
-            
-            // 从数据库删除
-            val task = uploadTaskRepository.getTaskById(taskId)
-            if (task != null) {
-                uploadTaskRepository.deleteTask(task)
-            }
-            
-            Log.i(TAG, "已删除上传任务: $taskId")
-        } catch (e: Exception) {
-            Log.e(TAG, "删除上传任务失败: $taskId", e)
-            throw e
+        cancelUpload(taskId)
+        fence.run(taskId) {
+            val task = tasks.getTaskById(taskId) ?: return@run
+            inputs.release(task)
+            tasks.deleteTask(task)
         }
     }
 
-    /**
-     * 清除已完成的上传任务
-     */
     suspend fun clearCompletedTasks() {
-        try {
-            uploadTaskRepository.clearCompletedTasks()
-            Log.i(TAG, "已清除完成的上传任务")
-        } catch (e: Exception) {
-            Log.e(TAG, "清除完成的上传任务失败", e)
-            throw e
-        }
+        for (task in tasks.getAllTasks().first().filter { it.status in terminal }) deleteUploadTask(task.taskId)
     }
+    fun getAllUploadTasks() = tasks.getAllTasks()
+    fun getUploadTasksByStatus(status: UploadStatus) = tasks.getTasksByStatus(status)
+    fun getUploadTasksByUser(userId: String) = tasks.getTasksByUserId(userId)
+    suspend fun getUploadTask(taskId: String) = tasks.getTaskById(taskId)
+    fun getTaskStatistics() = tasks.getTaskStatistics()
 
-    /**
-     * 获取所有上传任务
-     */
-    fun getAllUploadTasks() = uploadTaskRepository.getAllTasks()
-
-    /**
-     * 获取指定状态的上传任务
-     */
-    fun getUploadTasksByStatus(status: UploadStatus) = 
-        uploadTaskRepository.getTasksByStatus(status)
-
-    /**
-     * 获取用户的上传任务
-     */
-    fun getUploadTasksByUser(userId: String) = 
-        uploadTaskRepository.getTasksByUserId(userId)
-
-    /**
-     * 获取上传任务详情
-     */
-    suspend fun getUploadTask(taskId: String) = 
-        uploadTaskRepository.getTaskById(taskId)
-
-    /**
-     * 获取任务统计信息
-     */
-    fun getTaskStatistics() = uploadTaskRepository.getTaskStatistics()
-
-    /**
-     * 获取唯一工作名称
-     */
-    private fun getUniqueWorkName(taskId: String) = 
-        "${UploadWorker.WORK_NAME_PREFIX}$taskId"
+    private val terminal = setOf(UploadStatus.SUCCESS, UploadStatus.CANCELLED)
 }

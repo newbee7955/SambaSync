@@ -1,119 +1,120 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout
+    xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true">
+    android:orientation="vertical"
+    android:background="@color/ui_canvas">
 
-    <com.google.android.material.appbar.AppBarLayout
+    <com.google.android.material.appbar.MaterialToolbar
+        android:id="@+id/toolbar"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content">
+        android:layout_height="wrap_content"
+        android:minHeight="?attr/actionBarSize"
+        android:background="@color/ui_canvas"
+        app:navigationIcon="@drawable/ic_back"
+        app:navigationIconTint="@color/ui_text"
+        app:navigationContentDescription="@string/back_up"
+        app:title="@string/select_nas"
+        app:titleTextColor="@color/ui_text" />
 
-        <com.google.android.material.appbar.MaterialToolbar
-            android:id="@+id/toolbar"
+    <androidx.coordinatorlayout.widget.CoordinatorLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+        <com.google.android.material.appbar.AppBarLayout
             android:layout_width="match_parent"
-            android:layout_height="?attr/actionBarSize"
-            app:title="选择文件夹"
-            app:navigationIcon="@drawable/ic_back" />
-
-    </com.google.android.material.appbar.AppBarLayout>
-
-    <androidx.constraintlayout.widget.ConstraintLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        app:layout_behavior="@string/appbar_scrolling_view_behavior">
-
-        <!-- 当前路径显示 -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/cardCurrentPath"
-            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_margin="16dp"
-            app:cardElevation="2dp"
-            app:cardCornerRadius="8dp"
-            app:layout_constraintTop_toTopOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintEnd_toEndOf="parent">
+            android:background="@color/ui_canvas"
+            app:elevation="0dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:paddingHorizontal="16dp"
+                android:paddingBottom="8dp"
                 android:orientation="vertical"
-                android:padding="12dp">
-
-                <TextView
-                    android:id="@+id/tvCurrentPath"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:text="当前路径: /"
-                    android:textSize="14sp"
-                    android:textColor="?attr/colorOnSurface"
-                    android:ellipsize="middle"
-                    android:singleLine="true" />
+                app:layout_scrollFlags="scroll|enterAlways">
 
                 <LinearLayout
+                    android:id="@+id/locationPanel"
+                    style="@style/WizardPanel"
+                    android:visibility="gone">
+                    <LinearLayout style="@style/WizardFieldRow">
+                        <ImageView style="@style/WizardFieldIcon" android:src="@drawable/wizard_icon_server" />
+                        <LinearLayout style="@style/WizardFieldColumn">
+                            <TextView android:id="@+id/accountName" style="@style/WizardFieldCaption" />
+                            <TextView android:id="@+id/path" style="@style/WizardFieldValue"
+                                android:textIsSelectable="true" />
+                        </LinearLayout>
+                    </LinearLayout>
+                    <View style="@style/WizardRule" />
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/up"
+                        style="@style/WizardInlineButton"
+                        android:layout_gravity="start"
+                        android:layout_marginStart="4dp"
+                        android:enabled="false"
+                        android:text="@string/up_directory"
+                        app:icon="@drawable/ic_back"
+                        app:iconGravity="textStart" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/feedback"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
-                    android:gravity="end"
-                    android:layout_marginTop="8dp">
-
-                    <Button
-                        android:id="@+id/btnBack"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="返回上级"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="4dp"
+                    android:paddingVertical="12dp">
+                    <ProgressBar
+                        android:id="@+id/progress"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
                         android:layout_marginEnd="8dp"
-                        style="@style/Widget.Material3.Button.OutlinedButton" />
-
-                    <Button
-                        android:id="@+id/btnSelectCurrent"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="选择此目录"
-                        style="@style/Widget.Material3.Button" />
+                        android:indeterminateTint="@color/ui_accent" />
+                    <TextView
+                        android:id="@+id/status"
+                        style="@style/WorkflowText"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:text="@string/wizard_reading_folders"
+                        android:accessibilityLiveRegion="polite" />
                 </LinearLayout>
             </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+        </com.google.android.material.appbar.AppBarLayout>
 
-        <!-- 加载进度条 -->
-        <ProgressBar
-            android:id="@+id/progressBar"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:visibility="gone"
-            app:layout_constraintTop_toBottomOf="@id/cardCurrentPath"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintEnd_toEndOf="parent" />
-
-        <!-- 文件夹列表 -->
         <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/recyclerView"
-            android:layout_width="0dp"
-            android:layout_height="0dp"
-            android:layout_marginTop="8dp"
+            android:id="@+id/files"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:paddingHorizontal="16dp"
+            android:paddingBottom="12dp"
             android:clipToPadding="false"
-            android:paddingBottom="16dp"
-            app:layout_constraintTop_toBottomOf="@id/cardCurrentPath"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintEnd_toEndOf="parent" />
+            app:layout_behavior="@string/appbar_scrolling_view_behavior" />
+    </androidx.coordinatorlayout.widget.CoordinatorLayout>
 
-        <!-- 空状态提示 -->
-        <TextView
-            android:id="@+id/tvEmpty"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="当前目录无子文件夹"
-            android:textSize="16sp"
-            android:textColor="?attr/colorOnSurfaceVariant"
+    <View style="@style/WizardRule" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:background="@color/ui_panel">
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/more"
+            style="@style/WizardDockSecondary"
             android:visibility="gone"
-            app:layout_constraintTop_toBottomOf="@id/cardCurrentPath"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintEnd_toEndOf="parent" />
-
-    </androidx.constraintlayout.widget.ConstraintLayout>
-
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
+            android:text="@string/wizard_more_folders" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/choose"
+            style="@style/WizardDockPrimary"
+            android:enabled="false"
+            android:text="@string/use_directory" />
+    </LinearLayout>
+</LinearLayout>

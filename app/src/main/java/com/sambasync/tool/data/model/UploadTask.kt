@@ -56,7 +56,14 @@ data class UploadTask(
     val uploadSpeed: Long? = null,
     
     /** 预计剩余时间（秒） */
-    val estimatedTimeRemaining: Long? = null
+    val estimatedTimeRemaining: Long? = null,
+    val credentialVersion: Long? = null,
+    val sourceSha256: String? = null,
+    @androidx.room.ColumnInfo(defaultValue = "0") val commitIntent: Boolean = false,
+    @androidx.room.ColumnInfo(defaultValue = "'UPLOAD'") val transferDirection: String = "UPLOAD",
+    val localTreeUri: String? = null,
+    val sourceVersion: String? = null,
+    val endpointIdentity: String? = null
 )
 
 /**

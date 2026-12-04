@@ -1,350 +1,77 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.coordinatorlayout.widget.CoordinatorLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent">
-
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:orientation="vertical">
-
-        <!-- 顶部用户选择和操作栏 -->
-        <com.google.android.material.card.MaterialCardView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_margin="8dp"
-            app:cardElevation="2dp"
-            app:cardCornerRadius="8dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="12dp">
-
-                <!-- 顶部标题和历史记录按钮 -->
-                <RelativeLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="8dp">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="选择Samba用户"
-                        android:textSize="12sp"
-                        android:textColor="?attr/colorOnSurfaceVariant"
-                        android:layout_centerVertical="true" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/btnTransferHistory"
-                        style="@style/Widget.Material3.Button.IconButton"
-                        android:layout_width="40dp"
-                        android:layout_height="40dp"
-                        android:layout_alignParentEnd="true"
-                        app:icon="@drawable/ic_tasks"
-                        app:iconSize="20dp"
-                        app:iconTint="?attr/colorPrimary" />
-
-                </RelativeLayout>
-
-                <Spinner
-                    android:id="@+id/spinnerUser"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginBottom="12dp" />
-
-                <!-- 路径导航 -->
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="当前路径"
-                    android:textSize="12sp"
-                    android:textColor="?attr/colorOnSurfaceVariant"
-                    android:layout_marginBottom="4dp" />
-
-                <HorizontalScrollView
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:scrollbars="none">
-
-                    <TextView
-                        android:id="@+id/tvCurrentPath"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="/"
-                        android:textSize="14sp"
-                        android:textColor="?attr/colorPrimary"
-                        android:textStyle="bold" />
-
-                </HorizontalScrollView>
-
-                <!-- 操作按钮 -->
-                <LinearLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:orientation="horizontal"
-                    android:gravity="center_vertical">
-
-                    <Button
-                        android:id="@+id/btnBack"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="返回上级"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_marginEnd="4dp" />
-
-                    <Button
-                        android:id="@+id/btnRoot"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="根目录"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_marginStart="4dp"
-                        android:layout_marginEnd="4dp" />
-
-                    <Button
-                        android:id="@+id/btnRefresh"
-                        android:layout_width="0dp"
-                        android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:text="刷新"
-                        style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_marginStart="4dp" />
-
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <androidx.coordinatorlayout.widget.CoordinatorLayout
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1">
+        <com.google.android.material.appbar.AppBarLayout
+            android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:background="@color/ui_canvas" app:elevation="0dp" app:liftOnScroll="false">
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"
+                android:paddingStart="20dp" android:paddingEnd="20dp" app:layout_scrollFlags="scroll|enterAlways">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical"
+                    android:minHeight="60dp" android:orientation="horizontal">
+                    <TextView style="@style/UiSectionTitle" android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_weight="1" android:text="@string/ui_files_title" />
+                    <ImageButton android:id="@+id/actions" android:layout_width="48dp" android:layout_height="48dp"
+                        android:background="?attr/selectableItemBackgroundBorderless" android:src="@drawable/ui_ic_more"
+                        android:contentDescription="@string/file_actions_menu" app:tint="@color/ui_text" />
                 </LinearLayout>
-
-                <!-- 传输进度条 (手动上传下载) -->
-                <LinearLayout
-                    android:id="@+id/layoutTransferProgress"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="vertical"
-                    android:layout_marginTop="8dp"
-                    android:visibility="gone">
-
-                    <com.google.android.material.progressindicator.LinearProgressIndicator
-                        android:id="@+id/transferProgressBar"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        app:indicatorColor="?attr/colorPrimary"
-                        app:trackColor="?attr/colorSurfaceVariant" />
-
-                    <TextView
-                        android:id="@+id/tvTransferStatus"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="4dp"
-                        android:text="正在传输..."
-                        android:textSize="11sp"
-                        android:textColor="?attr/colorPrimary"
-                        android:maxLines="1"
-                        android:ellipsize="end" />
+                <LinearLayout android:id="@+id/location" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp" android:layout_marginBottom="8dp" android:background="@drawable/ui_panel_bg"
+                    android:orientation="vertical" android:paddingHorizontal="10dp" android:visibility="gone">
+                    <com.google.android.material.button.MaterialButton android:id="@+id/connection" style="@style/UiTextAction"
+                        android:layout_width="match_parent" android:gravity="start|center_vertical" android:paddingHorizontal="8dp"
+                        android:text="@string/choose_connection" app:icon="@drawable/ui_ic_server" app:iconSize="21dp"
+                        app:iconPadding="12dp" app:iconGravity="start" app:iconTint="@color/ui_accent" />
+                    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="@color/ui_rule" />
+                    <HorizontalScrollView android:id="@+id/trailScroll" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:scrollbars="none" android:contentDescription="@string/location_trail">
+                        <LinearLayout android:id="@+id/trail" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                            android:gravity="center_vertical" android:orientation="horizontal" />
+                    </HorizontalScrollView>
                 </LinearLayout>
-
             </LinearLayout>
-
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- 文件列表 -->
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1">
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/recyclerView"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:paddingBottom="80dp" />
-
-            <TextView
-                android:id="@+id/tvEmpty"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:text="@string/file_list_empty"
-                android:textSize="16sp"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:visibility="gone" />
-
-            <ProgressBar
-                android:id="@+id/progressBar"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_gravity="center"
-                android:visibility="gone" />
-
+            <LinearLayout android:id="@+id/fileTools" android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:minHeight="48dp" android:orientation="horizontal" android:visibility="gone"
+                android:paddingStart="22dp" android:paddingEnd="18dp">
+                <TextView android:id="@+id/status" style="@style/UiCaption" android:layout_width="0dp" android:layout_height="wrap_content"
+                    android:layout_weight="1" android:accessibilityLiveRegion="polite" />
+                <com.google.android.material.button.MaterialButton android:id="@+id/upload" style="@style/UiTextAction"
+                    android:text="@string/ui_files_upload" app:icon="@drawable/ui_ic_upload" app:iconSize="17dp" />
+            </LinearLayout>
+        </com.google.android.material.appbar.AppBarLayout>
+        <FrameLayout android:layout_width="match_parent" android:layout_height="match_parent"
+            app:layout_behavior="@string/appbar_scrolling_view_behavior">
+            <androidx.recyclerview.widget.RecyclerView android:id="@+id/files"
+                android:layout_width="match_parent" android:layout_height="match_parent" android:clipToPadding="false"
+                android:paddingStart="16dp" android:paddingEnd="16dp" android:paddingBottom="8dp" />
+            <androidx.core.widget.NestedScrollView android:id="@+id/emptyPane" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:fillViewport="false" android:clipToPadding="false"
+                android:paddingHorizontal="20dp" android:paddingTop="8dp" android:paddingBottom="16dp">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:background="@drawable/ui_panel_bg" android:orientation="vertical" android:gravity="center"
+                    android:paddingHorizontal="22dp" android:paddingTop="20dp" android:paddingBottom="24dp">
+                    <ImageView android:id="@+id/emptyArt" android:layout_width="146dp" android:layout_height="92dp"
+                        android:src="@drawable/ui_files_illustration" android:importantForAccessibility="no" />
+                    <ProgressBar android:id="@+id/directoryProgress" android:layout_width="32dp" android:layout_height="32dp"
+                        android:visibility="gone" />
+                    <TextView android:id="@+id/emptyTitle" style="@style/UiBodyTitle" android:layout_width="match_parent"
+                        android:layout_height="wrap_content" android:layout_marginTop="8dp" android:gravity="center"
+                        android:textSize="20sp" android:text="@string/ui_files_new_title" android:accessibilityLiveRegion="polite" />
+                    <TextView android:id="@+id/emptyMessage" style="@style/WorkflowText" android:layout_marginTop="6dp"
+                        android:gravity="center" android:text="@string/ui_files_new_help" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/add" style="@style/WorkflowPrimary"
+                        android:layout_width="wrap_content" android:layout_marginTop="16dp" android:text="@string/ui_connections_add"
+                        app:icon="@drawable/ui_ic_plus" app:iconSize="18dp" />
+                    <com.google.android.material.button.MaterialButton android:id="@+id/retry" style="@style/WorkflowAction"
+                        android:layout_width="wrap_content" android:layout_marginTop="12dp" android:text="@string/ui_files_retry" android:visibility="gone" />
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
         </FrameLayout>
-
-    </LinearLayout>
-
-    <!-- 底部操作栏（选择模式） -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/bottomActionBar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:layout_margin="@dimen/spacing_medium"
-        app:cardElevation="8dp"
-        app:cardCornerRadius="24dp"
-        app:cardBackgroundColor="?attr/colorSurfaceContainer"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingHorizontal="@dimen/spacing_medium"
-            android:paddingVertical="@dimen/spacing_small"
-            android:gravity="center_vertical">
-
-            <TextView
-                android:id="@+id/tvSelectionCount"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:text="已选择 0 项"
-                android:textSize="15sp"
-                android:textColor="?attr/colorPrimary"
-                android:textStyle="bold"
-                android:layout_marginStart="16dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnSelectAll"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="全选"
-                android:minWidth="0dp"
-                android:paddingHorizontal="12dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnDownload"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="下载"
-                android:minWidth="0dp"
-                android:paddingHorizontal="12dp"
-                app:icon="@android:drawable/stat_sys_download"
-                app:iconSize="18dp" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnDelete"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="删除"
-                android:minWidth="0dp"
-                android:paddingHorizontal="12dp"
-                android:textColor="?attr/colorError"
-                app:icon="@android:drawable/ic_menu_delete"
-                app:iconSize="18dp"
-                app:iconTint="?attr/colorError" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/btnCancel"
-                style="@style/Widget.Material3.Button.IconButton"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                app:icon="@android:drawable/ic_menu_close_clear_cancel"
-                app:iconSize="20dp" />
-
-        </LinearLayout>
-
-    </com.google.android.material.card.MaterialCardView>
-
-    <!-- 悬浮操作按钮 -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabMenu"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="16dp"
-        android:contentDescription="@string/add_action"
-        app:srcCompat="@drawable/ic_add"
-        app:tint="?attr/colorOnPrimary" />
-
-    <!-- 创建文件夹按钮 -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabCreateFolder"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="16dp"
-        android:contentDescription="创建文件夹"
-        android:visibility="gone"
-        app:fabSize="mini"
-        app:srcCompat="@drawable/ic_folder"
-        app:tint="?attr/colorOnSecondaryContainer" />
-
-    <!-- 上传文件按钮 -->
-    <com.google.android.material.floatingactionbutton.FloatingActionButton
-        android:id="@+id/fabUploadFile"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|end"
-        android:layout_margin="16dp"
-        android:contentDescription="上传文件"
-        android:visibility="gone"
-        app:fabSize="mini"
-        app:srcCompat="@drawable/ic_file"
-        app:tint="?attr/colorOnSecondaryContainer" />
-
-    <!-- 传输记录列表 (默认隐藏) -->
-    <com.google.android.material.card.MaterialCardView
-        android:id="@+id/layoutTransferHistory"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:layout_marginTop="60dp"
-        app:cardCornerRadius="24dp"
-        app:cardElevation="16dp"
-        android:visibility="gone">
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical">
-
-            <RelativeLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:padding="16dp">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="传输记录"
-                    android:textSize="18sp"
-                    android:textStyle="bold"
-                    android:textColor="?attr/colorOnSurface" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/btnCloseHistory"
-                    style="@style/Widget.Material3.Button.IconButton"
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
-                    android:layout_alignParentEnd="true"
-                    app:icon="@android:drawable/ic_menu_close_clear_cancel"
-                    app:iconSize="20dp" />
-
-            </RelativeLayout>
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvTransferHistory"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:paddingBottom="16dp" />
-
-        </LinearLayout>
-
-    </com.google.android.material.card.MaterialCardView>
-
-</androidx.coordinatorlayout.widget.CoordinatorLayout>
+    </androidx.coordinatorlayout.widget.CoordinatorLayout>
+    <com.google.android.material.button.MaterialButton android:id="@+id/more" style="@style/UiTextAction"
+        android:layout_gravity="center_horizontal" android:visibility="gone" android:text="@string/more_files" />
+    <com.google.android.material.button.MaterialButton android:id="@+id/selected" style="@style/WorkflowPrimary"
+        android:layout_marginHorizontal="16dp" android:layout_marginVertical="4dp" android:visibility="gone" android:text="@string/selected_actions" />
+</LinearLayout>

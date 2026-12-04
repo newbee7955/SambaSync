@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.SambaSyncTool" parent="SambaSyncBaseTheme">
+        <item name="android:navigationBarColor">@color/ui_panel</item>
+        <item name="android:windowLightNavigationBar">@bool/ui_light_system_bars</item>
+    </style>
+</resources>
